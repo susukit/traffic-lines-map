@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>先の渋滞マップ 見本</title>
+<meta name="claude:search" content="白い立体の線画で描いた街の上に、ルートの先の区間だけ渋滞を色で載せる地図の見本です。現在地のつまみを動かしたり再生したりすると、先の何キロかだけが切り出され、渋滞のかたまりが何メートル先からどれくらい続くかが一覧に出ます。夜のナビ画面のような暗い背景に白い線のワイヤーフレームの見た目です。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=M+PLUS+1p:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#04060b;--ink:#eef2f8;--dim:#8f99ad;--line:rgba(255,255,255,.13);--panel:#0b101c;--mod:#ffc83d;--heavy:#ff6a2b;--severe:#ff2d55;--acc:#7fb2ff}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "M PLUS 1p","Hiragino Sans",sans-serif;overflow-x:clip}
+header{max-width:1240px;margin:0 auto;padding:20px 16px 8px}
+h1{font-size:clamp(28px,5vw,44px);line-height:1.05;margin:0 0 6px;font-weight:700}
+header p{margin:0;color:var(--dim);max-width:62ch}
+main{max-width:1240px;margin:0 auto;padding:0 16px 32px;display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
+@media(min-width:900px){main{grid-template-columns:minmax(0,1fr) 320px}}
+#stage{position:relative;border-radius:16px;overflow:hidden;background:radial-gradient(120% 80% at 50% 0%,#0d1a36 0%,#04060b 60%);border:1px solid var(--line);height:min(62vh,620px);min-height:340px}
+canvas{display:block;width:100%;height:100%;touch-action:none;cursor:ns-resize}
+#hud{position:absolute;left:12px;top:12px;right:12px;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;pointer-events:none}
+#hud span{background:rgba(4,6,11,.75);border:1px solid var(--line);border-radius:10px;padding:4px 10px;font-size:14px}
+#hud b{font-size:20px}
+aside{display:flex;flex-direction:column;gap:12px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:14px}
+.card h2{font-size:16px;margin:0 0 8px}
+button{font:inherit;color:var(--ink);background:#1a2234;border:1px solid var(--line);border-radius:12px;min-height:44px;padding:0 14px;cursor:pointer}
+button.on{background:var(--ink);color:var(--bg)}
+button:focus-visible,input:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.row{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+input[type=range]{width:100%;height:44px;accent-color:#fff}
+ul{list-style:none;margin:0;padding:0}
+li{display:flex;gap:10px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}
+li:first-child{border-top:0}
+.dot{width:12px;height:12px;border-radius:50%;flex:none}
+.moderate{background:var(--mod)}.heavy{background:var(--heavy)}.severe{background:var(--severe)}
+.card label{display:block;font-size:14px;color:var(--dim);margin-top:4px}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:14px;color:var(--dim)}
+.legend span{display:flex;gap:6px;align-items:center}
+small{color:var(--dim);font-size:13px}
+@media(prefers-reduced-motion:reduce){#play{display:none}}
+</style>
+</head>
+<body>
+<header>
+  <h1>先の渋滞だけ、色で見える</h1>
+  <p>白い線画の街に、ルートのこの先だけ渋滞を色で載せる地図の見本です。つまみで現在地を動かすか、再生を押してください。</p>
+</header>
+<main>
+  <div id="stage">
+    <canvas id="cv" aria-label="立体線画の地図の見本"></canvas>
+    <div id="hud"><span id="h1">先 <b>2.0km</b></span><span id="h2">渋滞 0か所</span></div>
+  </div>
+  <aside>
+    <div class="card">
+      <h2>この先の渋滞</h2>
+      <ul id="jams"></ul>
+    </div>
+    <div class="card">
+      <h2>現在地</h2>
+      <input type="range" id="pos" min="0" max="1000" value="80" aria-label="ルート上の現在地">
+      <div class="row"><button id="play">再生</button><span id="left"></span></div>
+    </div>
+    <div class="card">
+      <h2>先をどこまで見るか</h2>
+      <div class="row" id="kms"></div>
+    </div>
+    <div class="card">
+      <h2>見え方</h2>
+      <label for="tilt">角度 <span id="tiltv"></span></label>
+      <input type="range" id="tilt" min="8" max="80" value="22">
+      <label for="far">遠さ <span id="farv"></span></label>
+      <input type="range" id="far" min="4" max="40" value="10">
+      <div class="row"><button id="north">向きを戻す</button></div>
+      <small>地図を指でなぞると、上下で角度、左右で向きが変わります。2本指でつまむと拡大・縮小、ひねると回転します。</small>
+    </div>
+    <div class="legend"><span><i class="dot moderate"></i>やや混雑</span><span><i class="dot heavy"></i>渋滞</span><span><i class="dot severe"></i>激しい渋滞</span></div>
+    <small>見本のデータです（架空の街と渋滞）。本物はMapboxのキーを入れた版で、実際の道路と渋滞情報を使います。</small>
+  </aside>
+</main>
+<script>
+// ルートの「先の区間」だけを切り出して、区間ごとの渋滞レベルをまとめる。
+// ブラウザでは window.Ahead、Node では require('./ahead.js') で使う。
+(function (root) {
+  const R = 6371008.8;
+  const rad = d => d * Math.PI / 180;
+  const LEVEL = { unknown: 0, low: 0, moderate: 1, heavy: 2, severe: 3 };
+
+  function dist(a, b) {
+    const dLat = rad(b[1] - a[1]), dLng = rad(b[0] - a[0]);
+    const s = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a[1])) * Math.cos(rad(b[1])) * Math.sin(dLng / 2) ** 2;
+    return 2 * R * Math.asin(Math.min(1, Math.sqrt(s)));
+  }
+
+  function lerp(a, b, t) { return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]; }
+
+  // 線分 a-b 上で p に一番近い点（短い区間なので平面近似）
+  function nearestOnSeg(p, a, b) {
+    const k = Math.cos(rad(p[1]));
+    const ax = a[0] * k, ay = a[1], bx = b[0] * k, by = b[1], px = p[0] * k, py = p[1];
+    const dx = bx - ax, dy = by - ay, L = dx * dx + dy * dy;
+    let t = L ? ((px - ax) * dx + (py - ay) * dy) / L : 0;
+    t = Math.max(0, Math.min(1, t));
+    const q = lerp(a, b, t);
+    return { t, point: q, off: dist(p, q) };
+  }
+
+  function cumulative(coords) {
+    const c = [0];
+    for (let i = 1; i < coords.length; i++) c.push(c[i - 1] + dist(coords[i - 1], coords[i]));
+    return c;
+  }
+
+  // 今いる位置をルートに当てはめる。hint があればその少し手前から探す（行き止まりでの逆戻りを防ぐ）
+  function locate(coords, pos, hint) {
+    let best = null;
+    const from = hint ? Math.max(0, hint - 3) : 0;
+    for (let i = from; i < coords.length - 1; i++) {
+      const n = nearestOnSeg(pos, coords[i], coords[i + 1]);
+      if (!best || n.off < best.off) best = { seg: i, t: n.t, point: n.point, off: n.off };
+    }
+    return best;
+  }
+
+  // coords: ルートの座標 [lng,lat][]、congestion: 区間ごとの渋滞（長さ coords.length-1）
+  // pos: 今いる位置、aheadM: 先を何メートル見るか
+  function slice(coords, congestion, pos, aheadM, hint) {
+    const cum = cumulative(coords);
+    const here = locate(coords, pos, hint);
+    const segLen = cum[here.seg + 1] - cum[here.seg];
+    const startD = cum[here.seg] + segLen * here.t;
+    const endD = Math.min(cum[cum.length - 1], startD + aheadM);
+
+    const behind = coords.slice(0, here.seg + 1).concat([here.point]);
+    const pieces = []; // {level, coords, from, to}（from/to は今いる位置からの距離 m）
+    let cur = null, prev = here.point;
+    for (let i = here.seg; i < coords.length - 1 && cum[i] < endD; i++) {
+      const lv = congestion[i] || 'unknown';
+      let nxt = coords[i + 1];
+      if (cum[i + 1] > endD) {
+        const t = (endD - cum[i]) / (cum[i + 1] - cum[i]);
+        nxt = lerp(coords[i], coords[i + 1], t);
+      }
+      const a = Math.max(cum[i], startD) - startD, b = Math.min(cum[i + 1], endD) - startD;
+      if (cur && cur.level === lv) { cur.coords.push(nxt); cur.to = b; }
+      else { cur = { level: lv, coords: [prev, nxt], from: a, to: b }; pieces.push(cur); }
+      prev = nxt;
+    }
+    const restStart = pieces.length ? pieces[pieces.length - 1].coords.slice(-1)[0] : here.point;
+    let k = 0; while (k < cum.length && cum[k] <= endD) k++;
+    const rest = [restStart].concat(coords.slice(k));
+
+    // 渋滞のかたまり（moderate 以上が続く所）を「何m先から何m」にまとめる
+    const jams = [];
+    for (const p of pieces) {
+      if (!LEVEL[p.level]) continue;
+      const last = jams[jams.length - 1];
+      if (last && p.from - last.to < 60) { last.to = p.to; last.worst = LEVEL[p.level] > LEVEL[last.worst] ? p.level : last.worst; }
+      else jams.push({ from: p.from, to: p.to, worst: p.level });
+    }
+    return {
+      seg: here.seg, off: here.off, point: here.point,
+      doneM: startD, totalM: cum[cum.length - 1], aheadEndM: endD - startD,
+      behind, pieces, rest, jams
+    };
+  }
+
+  // 進む向き（度、北=0・時計回り）
+  function bearing(a, b) {
+    const y = Math.sin(rad(b[0] - a[0])) * Math.cos(rad(b[1]));
+    const x = Math.cos(rad(a[1])) * Math.sin(rad(b[1])) - Math.sin(rad(a[1])) * Math.cos(rad(b[1])) * Math.cos(rad(b[0] - a[0]));
+    return (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
+  }
+
+  function toGeoJSON(r) {
+    const f = (coords, props) => ({ type: 'Feature', properties: props, geometry: { type: 'LineString', coordinates: coords } });
+    return {
+      behind: { type: 'FeatureCollection', features: r.behind.length > 1 ? [f(r.behind, {})] : [] },
+      ahead: { type: 'FeatureCollection', features: r.pieces.map(p => f(p.coords, { level: p.level, jam: LEVEL[p.level] })) },
+      rest: { type: 'FeatureCollection', features: r.rest.length > 1 ? [f(r.rest, {})] : [] }
+    };
+  }
+
+  const api = { dist, cumulative, locate, slice, bearing, toGeoJSON, LEVEL };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  else root.Ahead = api;
+})(this);
+
+</script>
+<script>
+{
+const A = window.Ahead;
+const COLOR = { moderate: '#ffc83d', heavy: '#ff6a2b', severe: '#ff2d55' };
+const LABEL = { moderate: 'やや混雑', heavy: '渋滞', severe: '激しい渋滞' };
+const KMS = [1, 2, 3, 5];
+const km = m => m < 1000 ? Math.round(m / 10) * 10 + 'm' : (m / 1000).toFixed(1) + 'km';
+
+// ---- 架空の街（メートル座標 → 緯度経度） ----
+const O = [139.767, 35.681], MX = 111320 * Math.cos(35.681 * Math.PI / 180), MY = 110540;
+const ll = (x, y) => [O[0] + x / MX, O[1] + y / MY];
+const xy = p => [(p[0] - O[0]) * MX, (p[1] - O[1]) * MY];
+
+let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+const G = 130, N = 24; // 道の間隔と本数
+const roads = []; // [x1,y1,x2,y2,weight]
+const E = 10; // ルートの外側にも街を広げる
+for (let i = -E; i <= N + E; i++) {
+  const w = (i + 60) % 6 === 0 ? 1 : (i + 60) % 3 === 0 ? .6 : .3;
+  for (let j = -E; j < N + E; j++) roads.push([i * G, j * G, i * G, (j + 1) * G, w], [j * G, i * G, (j + 1) * G, i * G, w]);
+}
+const blds = [];
+for (let i = -E; i < N + E; i++) for (let j = -E; j < N + E; j++) {
+  const n = 1 + Math.floor(rnd() * 3);
+  for (let k = 0; k < n; k++) {
+    const w = 25 + rnd() * 35, d = 25 + rnd() * 35, x = i * G + 14 + rnd() * (G - 28 - w), y = j * G + 14 + rnd() * (G - 28 - d);
+    const core = Math.hypot(i - 12, j - 12) < 5;
+    blds.push([x, y, w, d, (core ? 30 : 8) + rnd() * (core ? 90 : 25)]);
+  }
+}
+// ルート：左下から右上へ、道に沿って曲がる
+const turns = [[3, 0], [3, 6], [9, 6], [9, 12], [15, 12], [15, 18], [21, 18], [21, 24]];
+const routeXY = [];
+for (let t = 0; t < turns.length - 1; t++) {
+  const [a, b] = [turns[t], turns[t + 1]];
+  const L = Math.hypot(b[0] - a[0], b[1] - a[1]) * G, n = Math.round(L / 40);
+  for (let s = 0; s < n; s++) routeXY.push([(a[0] + (b[0] - a[0]) * s / n) * G, (a[1] + (b[1] - a[1]) * s / n) * G]);
+}
+routeXY.push([turns.at(-1)[0] * G, turns.at(-1)[1] * G]);
+const coords = routeXY.map(p => ll(p[0], p[1]));
+const cum = A.cumulative(coords), TOTAL = cum.at(-1);
+const jamAt = [[900, 1350, 'moderate'], [1350, 1700, 'heavy'], [2600, 2900, 'severe'], [2900, 3100, 'heavy'], [4300, 4700, 'moderate'], [5600, 6100, 'heavy']];
+const cong = coords.slice(1).map((_, i) => { const m = (cum[i] + cum[i + 1]) / 2; const j = jamAt.find(j => m >= j[0] && m < j[1]); return j ? j[2] : 'low'; });
+
+// ---- 状態 ----
+let st = { at: 200, km: 2, tilt: 22, far: 1, rot: 0 };
+let playing = false, last = 0, hint = 0;
+
+// ---- 3D 投影 ----
+const cv = document.getElementById('cv'), cx = cv.getContext('2d');
+let W = 0, H = 0, DPR = 1;
+function resize() { DPR = Math.min(2, devicePixelRatio || 1); W = cv.clientWidth; H = cv.clientHeight; cv.width = W * DPR; cv.height = H * DPR; render(); }
+let cam;
+function setCam(p, h) {
+  const f = [Math.sin(h), Math.cos(h)], r = [Math.cos(h), -Math.sin(h)];
+  // 現在地を中心に、角度と遠さでカメラを回り込ませる
+  const a = st.tilt * Math.PI / 180, D = 520 * st.far, back = D * Math.cos(a), high = D * Math.sin(a);
+  cam = { x: p[0] - f[0] * back, y: p[1] - f[1] * back, z: high, f, r, ca: Math.cos(a), sa: Math.sin(a), F: Math.max(W, H) * 0.78, fogD: 2600 * st.far, k: 420 * st.far  };
+  cam.cy = Math.max(H * 0.55, Math.min(H * 0.85, H * 0.14 + Math.tan(a) * cam.F)); // 地平線が画面の上の方に来るように
+}
+function toCam(x, y, z) {
+  const dx = x - cam.x, dy = y - cam.y, fw = dx * cam.f[0] + dy * cam.f[1], rt = dx * cam.r[0] + dy * cam.r[1], v = z - cam.z;
+  return [rt, fw * cam.ca - v * cam.sa, fw * cam.sa + v * cam.ca];
+}
+const NEAR = 20;
+function seg3(a, b) { // カメラ座標の線分を手前で切って画面座標に
+  let p = a, q = b;
+  if (p[1] < NEAR && q[1] < NEAR) return null;
+  if (p[1] < NEAR) { const t = (NEAR - p[1]) / (q[1] - p[1]); p = [p[0] + (q[0] - p[0]) * t, NEAR, p[2] + (q[2] - p[2]) * t]; }
+  if (q[1] < NEAR) { const t = (NEAR - q[1]) / (p[1] - q[1]); q = [q[0] + (p[0] - q[0]) * t, NEAR, q[2] + (p[2] - q[2]) * t]; }
+  const s = c => [W / 2 + c[0] / c[1] * cam.F, cam.cy - c[2] / c[1] * cam.F];
+  return [s(p), s(q), (p[1] + q[1]) / 2];
+}
+const fog = d => Math.max(0, Math.min(1, 1.15 - d / cam.fogD));
+
+function line3(a, b, z1, z2, style, width, alpha) {
+  const s = seg3(toCam(a[0], a[1], z1), toCam(b[0], b[1], z2)); if (!s) return;
+  const al = alpha * fog(s[2]); if (al <= 0.01) return;
+  cx.globalAlpha = al; cx.strokeStyle = style; cx.lineWidth = width * Math.max(.35, Math.min(2.2, cam.k / s[2]));
+  cx.beginPath(); cx.moveTo(s[0][0], s[0][1]); cx.lineTo(s[1][0], s[1][1]); cx.stroke();
+}
+function path3(pts, style, width, alpha, glow) {
+  for (let i = 1; i < pts.length; i++) {
+    const a = xy(pts[i - 1]), b = xy(pts[i]);
+    if (glow) { cx.shadowColor = style; cx.shadowBlur = glow; }
+    line3(a, b, 1, 1, style, width, alpha);
+  }
+  cx.shadowBlur = 0;
+}
+
+function render() {
+  if (!W) return;
+  const r = A.slice(coords, cong, pointAt(st.at), st.km * 1000, hint);
+  hint = r.seg;
+  const here = xy(r.point);
+  const look = xy(pointAt(Math.min(TOTAL, st.at + 220)));
+  setCam(here, (Math.atan2(look[0] - here[0], look[1] - here[1]) || 0) + st.rot * Math.PI / 180);
+
+  cx.setTransform(DPR, 0, 0, DPR, 0, 0); cx.clearRect(0, 0, W, H);
+  cx.lineCap = 'round';
+  for (const [x1, y1, x2, y2, w] of roads) line3([x1, y1], [x2, y2], 0, 0, '#ffffff', 0.6 + w * 2, 0.15 + w * 0.5);
+  cx.lineWidth = 1;
+  for (const [x, y, w, d, h] of blds) {
+    if (Math.hypot(x - here[0], y - here[1]) > 2400 * st.far) continue;
+    const c = [[x, y], [x + w, y], [x + w, y + d], [x, y + d]];
+    for (let i = 0; i < 4; i++) {
+      const a = c[i], b = c[(i + 1) % 4];
+      line3(a, b, h, h, '#cfe0ff', .6, .32);
+      line3(a, b, 0, 0, '#cfe0ff', .5, .12);
+      line3(a, a, 0, h, '#cfe0ff', .6, .22);
+    }
+  }
+  path3(r.behind, '#6b7385', 3, .55);
+  cx.setLineDash([4, 8]); path3(r.rest, '#ffffff', 3, .35); cx.setLineDash([]);
+  for (const p of r.pieces) path3(p.coords, '#ffffff', 5, .95);
+  for (const p of r.pieces) if (A.LEVEL[p.level]) path3(p.coords, COLOR[p.level], 7, 1, 18);
+
+  const s = seg3(toCam(here[0], here[1], 2), toCam(here[0], here[1], 2.1));
+  if (s) {
+    cx.globalAlpha = 1; cx.fillStyle = '#2b7bff'; cx.strokeStyle = '#fff'; cx.lineWidth = 3;
+    cx.beginPath(); cx.arc(s[0][0], s[0][1], 9, 0, 7); cx.fill(); cx.stroke();
+  }
+  cx.globalAlpha = 1;
+  panel(r);
+}
+function pointAt(m) {
+  let i = 0; while (i < cum.length - 2 && cum[i + 1] < m) i++;
+  const t = Math.max(0, Math.min(1, (m - cum[i]) / ((cum[i + 1] - cum[i]) || 1)));
+  return [coords[i][0] + (coords[i + 1][0] - coords[i][0]) * t, coords[i][1] + (coords[i + 1][1] - coords[i][1]) * t];
+}
+const $ = id => document.getElementById(id);
+function panel(r) {
+  $('h1').innerHTML = '先 <b>' + km(r.aheadEndM) + '</b>';
+  $('h2').textContent = r.jams.length ? '渋滞 ' + r.jams.length + 'か所' : 'この先は順調';
+  $('jams').innerHTML = r.jams.length
+    ? r.jams.map(j => '<li><i class="dot ' + j.worst + '"></i><span>' + km(j.from) + '先から ' + km(j.to - j.from) + '</span><span style="color:' + COLOR[j.worst] + ';margin-left:auto">' + LABEL[j.worst] + '</span></li>').join('')
+    : '<li><span>この先 ' + km(r.aheadEndM) + ' は順調です</span></li>';
+  $('left').textContent = '目的地まで ' + km(TOTAL - r.doneM);
+  $('pos').value = Math.round(st.at / TOTAL * 1000);
+  $('tilt').value = st.tilt; $('tiltv').textContent = Math.round(st.tilt) + '°';
+  $('far').value = Math.round(st.far * 10); $('farv').textContent = st.far.toFixed(1) + '倍';
+  document.querySelectorAll('#kms button').forEach(b => b.classList.toggle('on', +b.dataset.km === st.km));
+  window.claude?.hot?.snapshot?.(() => st);
+}
+function tick(t) {
+  if (!playing) return;
+  const dt = last ? Math.min(.1, (t - last) / 1000) : 0; last = t;
+  st.at += dt * 90;
+  if (st.at >= TOTAL) { st.at = TOTAL; toggle(false); }
+  render(); requestAnimationFrame(tick);
+}
+function toggle(v) {
+  playing = v; $('play').textContent = v ? '止める' : '再生'; $('play').classList.toggle('on', v);
+  if (v) { if (st.at >= TOTAL - 1) { st.at = 0; hint = 0; } last = 0; requestAnimationFrame(tick); }
+}
+
+$('kms').innerHTML = KMS.map(k => '<button data-km="' + k + '">' + k + 'km</button>').join('');
+$('kms').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { st.km = +b.dataset.km; render(); } });
+$('pos').addEventListener('input', e => { const m = e.target.value / 1000 * TOTAL; if (m < st.at - 50) hint = 0; st.at = m; render(); });
+$('play').addEventListener('click', () => toggle(!playing));
+$('tilt').addEventListener('input', e => { st.tilt = +e.target.value; render(); });
+$('far').addEventListener('input', e => { st.far = e.target.value / 10; render(); });
+// 指の操作：1本指 上下=角度・左右=向き、2本指 つまむ=拡大縮小・ひねる=回転
+const pts = new Map(); let g = null;
+const clampFar = v => Math.max(0.4, Math.min(4, v));
+const two = () => { const [a, b] = [...pts.values()]; return { d: Math.hypot(b.x - a.x, b.y - a.y) || 1, ang: Math.atan2(b.y - a.y, b.x - a.x) }; };
+const begin = () => {
+  if (pts.size === 1) { const p = [...pts.values()][0]; g = { n: 1, x: p.x, y: p.y, tilt: st.tilt, rot: st.rot }; }
+  else if (pts.size === 2) { g = Object.assign({ n: 2, far: st.far, rot: st.rot }, two()); }
+  else g = null;
+};
+cv.addEventListener('pointerdown', e => { pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); cv.setPointerCapture(e.pointerId); begin(); });
+cv.addEventListener('pointermove', e => {
+  if (!pts.has(e.pointerId)) return;
+  pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (!g) return;
+  if (g.n === 1 && pts.size === 1) {
+    const p = [...pts.values()][0];
+    st.tilt = Math.max(8, Math.min(80, g.tilt + (p.y - g.y) * 0.25));
+    st.rot = g.rot - (p.x - g.x) * 0.3;
+  } else if (g.n === 2 && pts.size === 2) {
+    const t = two();
+    st.far = clampFar(g.far * g.d / t.d);
+    st.rot = g.rot - (t.ang - g.ang) * 180 / Math.PI;
+  }
+  st.rot = ((st.rot + 540) % 360) - 180;
+  render();
+});
+const endPt = e => { pts.delete(e.pointerId); begin(); };
+cv.addEventListener('pointerup', endPt); cv.addEventListener('pointercancel', endPt);
+cv.addEventListener('wheel', e => { e.preventDefault(); st.far = clampFar(st.far * (e.deltaY > 0 ? 1.1 : 0.9)); render(); }, { passive: false });
+$('north').addEventListener('click', () => { st.rot = 0; render(); });
+document.addEventListener('keydown', e => { if (e.target.tagName === 'INPUT') return; if (e.key === 'ArrowRight') { st.at = Math.min(TOTAL, st.at + 100); render(); } if (e.key === 'ArrowLeft') { st.at = Math.max(0, st.at - 100); hint = 0; render(); } });
+
+const num = (v, lo, hi, dv) => typeof v === 'number' && v >= lo && v <= hi ? v : dv;
+const start = d => { if (d && typeof d.at === 'number') st = { at: Math.min(TOTAL, d.at), km: KMS.includes(d.km) ? d.km : 2, tilt: num(d.tilt, 8, 80, 22), far: num(d.far, 0.4, 4, 1), rot: num(d.rot, -180, 180, 0) }; const ro = new ResizeObserver(resize); ro.observe(cv); };
+window.claude?.hot?.ready ? window.claude.hot.ready(start) : start(window.claude?.hot?.data ?? {});
+}
+</script>
+</body>
+</html>

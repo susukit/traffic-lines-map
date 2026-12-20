@@ -1,0 +1,549 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#04060b">
+<title>先の渋滞マップ</title>
+<link href="https://api.mapbox.com/mapbox-gl-js/v3.36.1/mapbox-gl.css" rel="stylesheet">
+<style>
+:root{--bg:#04060b;--ink:#eef2f8;--dim:#8a93a6;--panel:rgba(10,14,24,.92);--line:rgba(255,255,255,.12);
+--mod:#ffc83d;--heavy:#ff6a2b;--severe:#ff2d55;--safe-t:env(safe-area-inset-top);--safe-b:env(safe-area-inset-bottom)}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:16px/1.5 -apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;overflow:hidden}
+#map{position:fixed;inset:0}
+.mapboxgl-ctrl-logo,.mapboxgl-ctrl-attrib{opacity:.5}
+button,input,select{font:inherit;color:inherit}
+button{background:#1a2234;border:1px solid var(--line);border-radius:12px;min-height:44px;padding:0 14px;cursor:pointer}
+button.on{background:#eef2f8;color:#04060b}
+button:disabled{opacity:.4}
+button:focus-visible,input:focus-visible{outline:2px solid #7fb2ff;outline-offset:2px}
+input{width:100%;min-height:44px;font-size:16px;background:#0e1424;border:1px solid var(--line);border-radius:12px;padding:0 12px}
+#top{position:fixed;left:0;right:0;top:0;padding:calc(var(--safe-t) + 10px) 12px 10px;display:flex;gap:8px;background:linear-gradient(var(--bg),transparent)}
+#top input{flex:1}
+#results{position:fixed;left:12px;right:12px;top:calc(var(--safe-t) + 62px);background:var(--panel);border:1px solid var(--line);border-radius:14px;max-height:50vh;overflow:auto;display:none}
+#results button{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);border-radius:0;background:none;padding:10px 14px}
+#results small{display:block;color:var(--dim)}
+#bottom{position:fixed;left:0;right:0;bottom:0;padding:12px 12px calc(var(--safe-b) + 12px);background:var(--panel);border-top:1px solid var(--line)}
+#sum{display:flex;gap:16px;align-items:baseline;flex-wrap:wrap}
+#sum b{font-size:24px}
+#jams{list-style:none;margin:8px 0;padding:0;max-height:24vh;overflow:auto}
+#jams li{display:flex;gap:10px;align-items:center;padding:6px 0;border-top:1px solid var(--line)}
+.dot{width:12px;height:12px;border-radius:50%;flex:none}
+.moderate{background:var(--mod)}.heavy{background:var(--heavy)}.severe{background:var(--severe)}
+.row{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.grow{flex:1}
+#view label{display:block;font-size:14px;color:var(--dim);margin-top:6px}
+#view input{min-height:36px;padding:0;background:none;border:0;accent-color:#fff}
+#view .row{margin-top:8px}
+#note{color:var(--dim);font-size:13px;margin:6px 0 0}
+#setup{position:fixed;inset:0;background:rgba(4,6,11,.97);padding:calc(var(--safe-t) + 24px) 20px 24px;overflow:auto;display:none;z-index:5}
+#setup h1{font-size:32px;line-height:1.1;margin:0 0 12px}
+#setup p{color:var(--dim);max-width:60ch}
+#setup label{display:block;margin:18px 0 6px}
+#setup fieldset{border:1px solid var(--line);border-radius:14px;padding:4px 14px 14px;margin:18px 0 0}
+#setup legend{padding:0 6px}
+.me{width:22px;height:22px;border-radius:50%;border:3px solid #fff;background:#2b7bff;box-shadow:0 0 0 6px rgba(43,123,255,.25)}
+</style>
+</head>
+<body>
+<div id="map"></div>
+
+<div id="top">
+  <input id="q" placeholder="行き先（地名・住所・施設）" autocomplete="off" enterkeyhint="search">
+  <button id="go">検索</button>
+</div>
+<div id="results"></div>
+
+<div id="bottom">
+  <div id="sum"><span id="ahead">行き先を入れてください</span><span id="eta"></span></div>
+  <ul id="jams"></ul>
+  <div class="row">
+    <span>先</span>
+    <button data-km="2">2km</button><button data-km="5">5km</button><button data-km="10">10km</button><button data-km="20">20km</button>
+    <span class="grow"></span>
+    <button id="follow" class="on">追従</button>
+    <button id="around">周辺</button>
+    <button id="viewbtn">見え方</button>
+    <button id="gear" aria-label="設定">設定</button>
+  </div>
+  <div id="view" hidden>
+    <label for="pitch">角度 <span id="pitchv"></span></label>
+    <input type="range" id="pitch" min="0" max="85" value="62">
+    <label for="far">遠さ <span id="farv"></span></label>
+    <input type="range" id="far" min="4" max="40" value="10">
+    <div class="row">
+      <button id="north">向きを戻す</button>
+      <span class="grow"></span>
+      <span>地図</span>
+      <button id="useMb" data-prov="mapbox">Mapbox</button>
+      <button id="useG" data-prov="google">Google</button>
+    </div>
+  </div>
+  <p id="note">渋滞情報は数分ごとの更新です。運転中は画面を見ないでください。</p>
+</div>
+
+<div id="setup">
+  <h1>先の渋滞マップ</h1>
+  <p>地図の会社のキーを入れてください。キーはこのiPhoneのブラウザにだけ保存され、地図と渋滞の取得でその会社にだけ送られます。Mapboxだけ、Googleだけでも使えます。</p>
+  <fieldset>
+    <legend>Mapbox（白い線画で表示）</legend>
+    <label for="tok">アクセスキー（pk. で始まる公開用）</label>
+    <input id="tok" placeholder="pk.eyJ..." autocomplete="off" autocapitalize="off" spellcheck="false">
+  </fieldset>
+  <fieldset>
+    <legend>Google（任意）</legend>
+    <label for="gkey">APIキー</label>
+    <input id="gkey" placeholder="AIza..." autocomplete="off" autocapitalize="off" spellcheck="false">
+    <label for="gmap">マップID（空なら暗い標準の地図。線画にするには自分で作ったスタイルのID）</label>
+    <input id="gmap" placeholder="空でよい" autocomplete="off" autocapitalize="off" spellcheck="false">
+  </fieldset>
+  <label for="start">出発地（空なら現在地）</label>
+  <input id="start" placeholder="例：東京駅" autocomplete="off">
+  <p id="setmsg"></p>
+  <button id="save" class="on">保存して開く</button>
+</div>
+
+<script src="https://api.mapbox.com/mapbox-gl-js/v3.36.1/mapbox-gl.js"></script>
+<script src="ahead.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const store = {
+  get: k => { try { return localStorage.getItem('tl.' + k) } catch (e) { return null } },
+  set: (k, v) => { try { localStorage.setItem('tl.' + k, v) } catch (e) {} }
+};
+const LABEL = { moderate: 'やや混雑', heavy: '渋滞', severe: '激しい渋滞' };
+const COLOR = { moderate: '#ffc83d', heavy: '#ff6a2b', severe: '#ff2d55' };
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const km = m => m < 1000 ? Math.round(m / 10) * 10 + 'm' : (m / 1000).toFixed(1) + 'km';
+const cfg = { token: store.get('token') || '', gkey: store.get('gkey') || '', gmap: store.get('gmap') || '', prov: store.get('prov') || 'mapbox' };
+
+let aheadKm = +(store.get('km') || 5);
+let follow = true, around = false, touching = false, touchedAt = 0, lastHead = 0;
+let pitch = +(store.get('pitch') || 62), far = +(store.get('far') || 1), rot = +(store.get('rot') || 0);
+let eng = null, pos = null, startFix = null, dest = null, route = null, hint = 0, offCount = 0, fetchedAt = null, busy = false;
+
+// ====== Mapbox（白い線画のスタイル、渋滞4段階） ======
+const Mapbox = {
+  id: 'mapbox', baseZoom: z => z,
+  ok: () => /^pk\./.test(cfg.token),
+  style() {
+    const roadW = (lo, hi) => ['interpolate', ['exponential', 1.6], ['zoom'], 10, lo, 18, hi];
+    const road = (id, classes, op, w) => ({
+      id, type: 'line', source: 'streets', 'source-layer': 'road',
+      filter: ['match', ['get', 'class'], classes, true, false],
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: { 'line-color': '#ffffff', 'line-opacity': op, 'line-width': w, 'line-emissive-strength': 1 }
+    });
+    return {
+      version: 8,
+      glyphs: 'mapbox://fonts/mapbox/{fontstack}/{range}.pbf',
+      fog: { color: '#04060b', 'high-color': '#0b1630', 'horizon-blend': 0.12, 'space-color': '#000000', range: [0.8, 9] },
+      sources: {
+        streets: { type: 'vector', url: 'mapbox://mapbox.mapbox-streets-v8' },
+        traffic: { type: 'vector', url: 'mapbox://mapbox.mapbox-traffic-v1' }
+      },
+      layers: [
+        { id: 'bg', type: 'background', paint: { 'background-color': '#04060b' } },
+        { id: 'water', type: 'fill', source: 'streets', 'source-layer': 'water', paint: { 'fill-color': '#08111f' } },
+        { id: 'water-edge', type: 'line', source: 'streets', 'source-layer': 'water', paint: { 'line-color': '#5b7fb8', 'line-opacity': .35, 'line-width': .8 } },
+        { id: 'bld-foot', type: 'line', source: 'streets', 'source-layer': 'building', minzoom: 14, paint: { 'line-color': '#ffffff', 'line-opacity': .22, 'line-width': .6 } },
+        road('road-minor', ['service', 'street', 'street_limited', 'track', 'path'], .22, roadW(.3, 3)),
+        road('road-mid', ['secondary', 'tertiary', 'secondary_link', 'tertiary_link'], .5, roadW(.6, 6)),
+        road('road-major', ['primary', 'trunk', 'primary_link', 'trunk_link'], .8, roadW(.9, 9)),
+        road('road-motor', ['motorway', 'motorway_link'], .95, roadW(1.2, 11)),
+        { id: 'bld', type: 'fill-extrusion', source: 'streets', 'source-layer': 'building', minzoom: 14,
+          filter: ['==', ['get', 'extrude'], 'true'],
+          paint: { 'fill-extrusion-color': '#0c1322', 'fill-extrusion-opacity': .82,
+            'fill-extrusion-height': ['get', 'height'], 'fill-extrusion-base': ['get', 'min_height'],
+            'fill-extrusion-vertical-gradient': true } },
+        { id: 'around', type: 'line', source: 'traffic', 'source-layer': 'traffic',
+          filter: ['match', ['get', 'congestion'], ['moderate', 'heavy', 'severe'], true, false],
+          layout: { visibility: 'none', 'line-cap': 'round' },
+          paint: { 'line-color': ['match', ['get', 'congestion'], 'moderate', COLOR.moderate, 'heavy', COLOR.heavy, COLOR.severe],
+            'line-opacity': .45, 'line-width': roadW(.8, 6), 'line-emissive-strength': 1 } },
+        { id: 'place', type: 'symbol', source: 'streets', 'source-layer': 'place_label',
+          layout: { 'text-field': ['coalesce', ['get', 'name_ja'], ['get', 'name']], 'text-font': ['Open Sans Regular', 'Arial Unicode MS Regular'], 'text-size': 13 },
+          paint: { 'text-color': '#cfd6e4', 'text-halo-color': '#04060b', 'text-halo-width': 1.5 } }
+      ]
+    };
+  },
+  start(ready) {
+    mapboxgl.accessToken = cfg.token;
+    const m = this.map = new mapboxgl.Map({ container: 'map', style: this.style(), center: pos || [139.7671, 35.6812], zoom: 15, pitch, bearing: 0, maxPitch: 85,
+      localIdeographFontFamily: '"Hiragino Sans","Noto Sans JP",sans-serif', antialias: true });
+    m.on('error', e => { const s = e && e.error && e.error.status; if (s === 401 || s === 403) showSetup('Mapboxのキーが受け付けられませんでした。キーとURL制限を確認してください。'); });
+    m.on('load', () => {
+      const empty = { type: 'FeatureCollection', features: [] };
+      for (const s of ['behind', 'rest', 'ahead']) m.addSource(s, { type: 'geojson', data: empty });
+      const line = (id, src, paint, filter) => m.addLayer(Object.assign({ id, type: 'line', source: src,
+        layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: Object.assign({ 'line-emissive-strength': 1 }, paint) }, filter ? { filter } : {}));
+      line('behind', 'behind', { 'line-color': '#6b7385', 'line-opacity': .5, 'line-width': 4 });
+      line('rest', 'rest', { 'line-color': '#ffffff', 'line-opacity': .25, 'line-width': 4, 'line-dasharray': [1, 2] });
+      line('ahead-base', 'ahead', { 'line-color': '#ffffff', 'line-width': 6, 'line-opacity': .95 });
+      const jam = ['match', ['get', 'level'], 'moderate', COLOR.moderate, 'heavy', COLOR.heavy, COLOR.severe];
+      line('ahead-glow', 'ahead', { 'line-color': jam, 'line-width': 18, 'line-opacity': .35, 'line-blur': 8 }, ['>', ['get', 'jam'], 0]);
+      line('ahead-jam', 'ahead', { 'line-color': jam, 'line-width': 8 }, ['>', ['get', 'jam'], 0]);
+      ready();
+    });
+    // 1本指で動かしたときだけ追従を切る。2本指のつまみ・ひねりでは切らない
+    m.on('dragstart', e => { const t = e.originalEvent && e.originalEvent.touches; if (!(t && t.length > 1)) setFollow(false); });
+    m.touchZoomRotate.enable({ around: 'center' });
+    watchTouch(m.getCanvas());
+    m.on('pitchend', e => { if (e.originalEvent) userView({ pitch: m.getPitch() }); });
+    m.on('zoomend', e => { if (e.originalEvent && follow) userView({ far: Math.pow(2, baseZoom() - m.getZoom()) }); });
+    m.on('rotateend', e => { if (e.originalEvent && follow) userView({ rot: m.getBearing() - lastHead }); });
+    const el = document.createElement('div'); el.className = 'me';
+    this.me = new mapboxgl.Marker({ element: el });
+  },
+  remove() { if (this.map) this.map.remove(); this.map = null; },
+  ready() { return !!(this.map && this.map.isStyleLoaded() && this.map.getSource('ahead')); },
+  setMe(p) { this.me.setLngLat(p).addTo(this.map); },
+  jump(p) { this.map.jumpTo({ center: p }); },
+  async search(q) {
+    const near = pos ? '&proximity=' + pos.join(',') : '';
+    let list = [];
+    const sb = await fetch('https://api.mapbox.com/search/searchbox/v1/forward?q=' + encodeURIComponent(q) + '&language=ja&country=jp&limit=6' + near + '&access_token=' + cfg.token);
+    if (sb.ok) list = (await sb.json()).features || [];
+    if (!list.length) {
+      const gc = await fetch('https://api.mapbox.com/search/geocode/v6/forward?q=' + encodeURIComponent(q) + '&language=ja&country=jp&limit=6' + near + '&access_token=' + cfg.token);
+      if (gc.ok) list = (await gc.json()).features || [];
+    }
+    return list.map(f => { const p = f.properties || {}; return { name: p.name || p.full_address, addr: p.full_address || p.place_formatted || '', at: f.geometry.coordinates }; });
+  },
+  async route(from, to) {
+    const r = await fetch('https://api.mapbox.com/directions/v5/mapbox/driving-traffic/' + from.join(',') + ';' + to.join(',') +
+      '?annotations=congestion&overview=full&geometries=geojson&language=ja&access_token=' + cfg.token);
+    const j = await r.json();
+    if (!r.ok || !j.routes || !j.routes.length) throw new Error(j.message || j.code || r.status);
+    const rt = j.routes[0];
+    return { coords: rt.geometry.coordinates, cong: rt.legs.flatMap(l => (l.annotation && l.annotation.congestion) || []), sec: rt.duration, m: rt.distance };
+  },
+  show(g) { for (const k of ['behind', 'rest', 'ahead']) this.map.getSource(k).setData(g[k]); },
+  camera(c) {
+    this.map.easeTo({ center: c.center, bearing: c.bearing, pitch: c.pitch, zoom: c.zoom, duration: 800,
+      padding: { top: Math.round(innerHeight * (c.pitch > 40 ? 0.4 : 0.15)), bottom: 200, left: 0, right: 0 } });
+  },
+  look(c) { this.map.easeTo(Object.assign({ duration: 300 }, c)); },
+  fit(pts) {
+    const b = pts.reduce((b, p) => b.extend(p), new mapboxgl.LngLatBounds(pts[0], pts[0]));
+    this.map.fitBounds(b, { padding: { top: 90, bottom: 240, left: 40, right: 40 }, pitch: 55, duration: 800 });
+  },
+  around(v) { if (this.map && this.map.getLayer('around')) this.map.setLayoutProperty('around', 'visibility', v ? 'visible' : 'none'); },
+  async geocode(q) {
+    const r = await fetch('https://api.mapbox.com/search/geocode/v6/forward?q=' + encodeURIComponent(q) + '&language=ja&country=jp&limit=1&access_token=' + cfg.token);
+    const f = ((await r.json()).features || [])[0];
+    return f ? f.geometry.coordinates : null;
+  }
+};
+
+// ====== Google（暗い地図か自分のスタイル、渋滞3段階） ======
+// Googleの渋滞は NORMAL / SLOW / TRAFFIC_JAM の3段階で、「激しい渋滞」の段階はない
+const GLEVEL = { NORMAL: 'low', SLOW: 'moderate', TRAFFIC_JAM: 'heavy' };
+function decodePolyline(str) {
+  const out = []; let i = 0, lat = 0, lng = 0;
+  while (i < str.length) {
+    for (const k of [0, 1]) {
+      let b, sh = 0, res = 0;
+      do { b = str.charCodeAt(i++) - 63; res |= (b & 31) << sh; sh += 5; } while (b >= 32);
+      const d = res & 1 ? ~(res >> 1) : res >> 1;
+      if (k === 0) lat += d; else lng += d;
+    }
+    out.push([lng / 1e5, lat / 1e5]);
+  }
+  return out;
+}
+const Google = {
+  id: 'google', baseZoom: z => z + 1, // Googleの拡大の段階はMapboxより1段大きい
+  ok: () => cfg.gkey.length > 20,
+  lines: [],
+  load() {
+    if (window.google && google.maps && google.maps.Map) return Promise.resolve();
+    return this.loading || (this.loading = new Promise((ok, ng) => {
+      window.__gready = ok;
+      window.gm_authFailure = () => showSetup('Googleのキーが受け付けられませんでした。キーと使えるAPIの設定を確認してください。');
+      const s = document.createElement('script');
+      s.src = 'https://maps.googleapis.com/maps/api/js?key=' + encodeURIComponent(cfg.gkey) + '&v=weekly&language=ja&region=JP&loading=async&callback=__gready';
+      s.onerror = () => ng(new Error('load'));
+      document.head.appendChild(s);
+    }));
+  },
+  start(ready) {
+    this.load().then(() => {
+      const m = this.map = new google.maps.Map($('map'), {
+        center: pos ? { lat: pos[1], lng: pos[0] } : { lat: 35.6812, lng: 139.7671 }, zoom: 16,
+        mapId: cfg.gmap || 'DEMO_MAP_ID', renderingType: 'VECTOR', colorScheme: 'DARK',
+        tilt: Math.min(67.5, pitch), heading: 0, disableDefaultUI: true, gestureHandling: 'greedy',
+        headingInteractionEnabled: true, tiltInteractionEnabled: true, clickableIcons: false
+      });
+      this.traffic = new google.maps.TrafficLayer();
+      this.me = new google.maps.Marker({ clickable: false, zIndex: 9,
+        icon: { path: google.maps.SymbolPath.CIRCLE, scale: 9, fillColor: '#2b7bff', fillOpacity: 1, strokeColor: '#ffffff', strokeWeight: 3 } });
+      m.addListener('dragstart', () => setFollow(false));
+      watchTouch($('map'));
+      // 指で傾けた・広げた・回した見え方を覚える
+      m.addListener('idle', () => {
+        if (!this.auto && touchedAt && Date.now() - touchedAt < 3000) {
+          userView({ pitch: m.getTilt(), far: Math.pow(2, baseZoom() - m.getZoom()), rot: m.getHeading() - lastHead });
+          touchedAt = 0;
+        }
+        this.auto = false;
+      });
+      ready();
+    }).catch(() => note('Googleの地図を読み込めませんでした。電波とキーを確認してください。'));
+  },
+  remove() { this.clear(); if (this.me) this.me.setMap(null); if (this.traffic) this.traffic.setMap(null); this.map = null; $('map').innerHTML = ''; },
+  ready() { return !!this.map; },
+  setMe(p) { this.me.setPosition({ lat: p[1], lng: p[0] }); this.me.setMap(this.map); },
+  jump(p) { this.map.setCenter({ lat: p[1], lng: p[0] }); },
+  async search(q) {
+    const body = { textQuery: q, languageCode: 'ja', regionCode: 'JP', pageSize: 6 };
+    if (pos) body.locationBias = { circle: { center: { latitude: pos[1], longitude: pos[0] }, radius: 30000 } };
+    const r = await fetch('https://places.googleapis.com/v1/places:searchText', { method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': cfg.gkey, 'X-Goog-FieldMask': 'places.displayName,places.formattedAddress,places.location' },
+      body: JSON.stringify(body) });
+    if (!r.ok) return [];
+    return ((await r.json()).places || []).map(p => ({ name: p.displayName && p.displayName.text, addr: p.formattedAddress, at: [p.location.longitude, p.location.latitude] }));
+  },
+  async route(from, to) {
+    const ll = p => ({ location: { latLng: { latitude: p[1], longitude: p[0] } } });
+    const r = await fetch('https://routes.googleapis.com/directions/v2:computeRoutes', { method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': cfg.gkey,
+        'X-Goog-FieldMask': 'routes.duration,routes.distanceMeters,routes.polyline.encodedPolyline,routes.travelAdvisory.speedReadingIntervals' },
+      body: JSON.stringify({ origin: ll(from), destination: ll(to), travelMode: 'DRIVE', routingPreference: 'TRAFFIC_AWARE',
+        extraComputations: ['TRAFFIC_ON_POLYLINE'], languageCode: 'ja', regionCode: 'JP' }) });
+    const j = await r.json();
+    if (!r.ok || !j.routes || !j.routes.length) throw new Error((j.error && j.error.message) || r.status);
+    const rt = j.routes[0];
+    return Object.assign(googleRoute(rt.polyline.encodedPolyline, (rt.travelAdvisory && rt.travelAdvisory.speedReadingIntervals) || []),
+      { sec: parseFloat(rt.duration) || 0, m: rt.distanceMeters || 0 });
+  },
+  clear() { for (const l of this.lines) l.setMap(null); this.lines = []; },
+  show(g) {
+    this.clear();
+    const add = (f, o) => this.lines.push(new google.maps.Polyline(Object.assign({ map: this.map, clickable: false,
+      path: f.geometry.coordinates.map(c => ({ lat: c[1], lng: c[0] })) }, o)));
+    for (const f of g.behind.features) add(f, { strokeColor: '#6b7385', strokeOpacity: .5, strokeWeight: 4 });
+    for (const f of g.rest.features) add(f, { strokeOpacity: 0, icons: [{ icon: { path: 'M 0,-1 0,1', strokeOpacity: .35, strokeColor: '#ffffff', scale: 3 }, offset: '0', repeat: '14px' }] });
+    for (const f of g.ahead.features) add(f, { strokeColor: '#ffffff', strokeOpacity: .95, strokeWeight: 6, zIndex: 2 });
+    for (const f of g.ahead.features) if (f.properties.jam) {
+      add(f, { strokeColor: COLOR[f.properties.level], strokeOpacity: .3, strokeWeight: 18, zIndex: 3 });
+      add(f, { strokeColor: COLOR[f.properties.level], strokeOpacity: 1, strokeWeight: 8, zIndex: 4 });
+    }
+  },
+  camera(c) {
+    this.auto = true;
+    this.map.moveCamera({ center: { lat: c.center[1], lng: c.center[0] }, heading: c.bearing, tilt: Math.min(67.5, c.pitch), zoom: c.zoom });
+  },
+  look(c) {
+    this.auto = true;
+    const o = {}; if (c.pitch != null) o.tilt = Math.min(67.5, c.pitch); if (c.bearing != null) o.heading = c.bearing;
+    this.map.moveCamera(o);
+  },
+  fit(pts) {
+    const b = new google.maps.LatLngBounds(); for (const p of pts) b.extend({ lat: p[1], lng: p[0] });
+    this.auto = true; this.map.fitBounds(b, { top: 90, bottom: 240, left: 40, right: 40 });
+  },
+  around(v) { if (this.traffic) this.traffic.setMap(v ? this.map : null); },
+  async geocode(q) { const l = await this.search(q); return l.length ? l[0].at : null; }
+};
+// Googleの線と区間ごとの渋滞を、Mapboxと同じ形（区間ごとの4段階の名前）にそろえる
+function googleRoute(encoded, intervals) {
+  const coords = decodePolyline(encoded);
+  const cong = new Array(Math.max(0, coords.length - 1)).fill('unknown');
+  for (const iv of intervals) {
+    const a = iv.startPolylinePointIndex || 0, b = iv.endPolylinePointIndex == null ? coords.length - 1 : iv.endPolylinePointIndex;
+    for (let i = a; i < b && i < cong.length; i++) cong[i] = GLEVEL[iv.speed] || 'unknown';
+  }
+  return { coords, cong };
+}
+const ENGINES = { mapbox: Mapbox, google: Google };
+
+// ---- 指の操作を見張る（触っている間は追従で地図を動かさない） ----
+function watchTouch(el) {
+  el.addEventListener('touchstart', () => { touching = true; touchedAt = Date.now(); }, { passive: true });
+  el.addEventListener('touchend', e => { if (!e.touches.length) { touching = false; touchedAt = Date.now(); } }, { passive: true });
+}
+function userView(v) {
+  if (v.pitch != null) pitch = Math.max(0, Math.min(85, v.pitch));
+  if (v.far != null) far = Math.max(0.4, Math.min(4, v.far));
+  if (v.rot != null) rot = ((v.rot + 540) % 360) - 180;
+  store.set('pitch', pitch); store.set('far', far); store.set('rot', rot); showView();
+}
+
+// ---- 地図を開く・切り替える ----
+function openMap(prov) {
+  if (eng) eng.remove();
+  cfg.prov = prov; store.set('prov', prov);
+  eng = ENGINES[prov];
+  document.querySelectorAll('[data-prov]').forEach(b => b.classList.toggle('on', b.dataset.prov === prov));
+  $('useMb').disabled = !Mapbox.ok(); $('useG').disabled = !Google.ok();
+  showView();
+  const me = eng;
+  eng.start(() => {
+    if (me !== eng) return;
+    setAround(around);
+    if (pos) { eng.setMe(pos); if (!route) eng.jump(pos); }
+    if (dest) plan(); // 地図の会社ごとにルートと渋滞を取り直す
+  });
+  route = null;
+  watch();
+}
+let watching = false;
+function watch() {
+  if (startFix) { onPos(startFix); return; }
+  if (watching) return;
+  if (!navigator.geolocation) { note('このブラウザでは現在地が使えません。設定で出発地を入れてください。'); return; }
+  watching = true;
+  navigator.geolocation.watchPosition(p => onPos([p.coords.longitude, p.coords.latitude]),
+    e => note('現在地が取れませんでした（' + esc(e.message) + '）。設定で出発地を入れることもできます。'),
+    { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 });
+}
+function onPos(p) {
+  const first = !pos; pos = p;
+  if (!eng || !eng.ready()) return;
+  eng.setMe(p);
+  if (first && !route) eng.jump(p);
+  if (!route) { if (dest) plan(); return; }
+  draw();
+}
+
+// ---- 行き先検索 ----
+async function search() {
+  const q = $('q').value.trim(); if (!q || !eng) return;
+  const box = $('results'); box.style.display = 'block'; box.innerHTML = '<button disabled>検索中…</button>';
+  const ll = q.match(/^\s*(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)\s*$/);
+  if (ll) { pick({ name: q, at: [+ll[2], +ll[1]] }); return; }
+  try {
+    const list = await eng.search(q);
+    if (!list.length) { box.innerHTML = '<button disabled>見つかりませんでした</button>'; return; }
+    box.innerHTML = '';
+    for (const it of list) {
+      const b = document.createElement('button');
+      b.innerHTML = esc(it.name) + '<small>' + esc(it.addr) + '</small>';
+      b.onclick = () => pick(it);
+      box.appendChild(b);
+    }
+  } catch (e) { box.innerHTML = '<button disabled>検索に失敗しました</button>'; }
+}
+function pick(d) {
+  dest = { name: d.name, at: d.at }; store.set('dest', JSON.stringify(dest));
+  $('q').value = d.name; $('results').style.display = 'none'; $('q').blur();
+  route = null; setFollow(true); plan();
+}
+
+// ---- ルートと渋滞の取得 ----
+async function plan() {
+  if (!dest || !eng || !eng.ready()) return;
+  if (!pos) { note('現在地を待っています…'); return; }
+  if (busy) return; busy = true;
+  const using = eng;
+  try {
+    const r = await using.route(pos, dest.at);
+    if (using !== eng) return;
+    route = r; hint = 0; offCount = 0; fetchedAt = new Date();
+    note((eng.id === 'google' ? 'Google' : 'Mapbox') + 'の渋滞情報です。運転中は画面を見ないでください。');
+    draw(true);
+  } catch (e) { note('ルートが取れませんでした（' + esc(e.message) + '）'); }
+  finally { busy = false; }
+}
+setInterval(() => { if (dest && document.visibilityState === 'visible') plan(); }, 3 * 60 * 1000);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && fetchedAt && Date.now() - fetchedAt > 120000) plan();
+});
+
+// ---- 先の区間を切り出して描く ----
+function baseZoom() { return eng.baseZoom(aheadKm > 5 ? 14.2 : 15.2); }
+function draw(fit) {
+  if (!route || !pos || !eng || !eng.ready()) return;
+  const r = Ahead.slice(route.coords, route.cong, pos, aheadKm * 1000, hint);
+  hint = r.seg;
+  if (r.off > 150) { if (++offCount >= 2) { offCount = 0; note('ルートから外れたので引き直します…'); plan(); } } else offCount = 0;
+  const g = Ahead.toGeoJSON(r);
+  eng.show(g);
+
+  const left = route.m - r.doneM;
+  $('ahead').innerHTML = '先 <b>' + km(r.aheadEndM) + '</b> の渋滞 ' + (r.jams.length ? r.jams.length + 'か所' : 'なし');
+  const t = fetchedAt ? fetchedAt.toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' }) : '';
+  $('eta').textContent = '残り ' + km(left) + ' ・ 約' + Math.max(1, Math.round(route.sec * (left / (route.m || 1)) / 60)) + '分 ・ ' + t + '時点';
+  $('jams').innerHTML = r.jams.map(j => '<li><span class="dot ' + j.worst + '"></span><span>' + km(j.from) + '先から ' + km(j.to - j.from) + '</span><span style="color:' + COLOR[j.worst] + '">' + LABEL[j.worst] + '</span></li>').join('');
+
+  if (follow && !touching) {
+    lastHead = Ahead.bearing(r.point, aheadPoint(route.coords, r, 200));
+    eng.camera({ center: pos, bearing: lastHead + rot, pitch, zoom: baseZoom() - Math.log2(far) });
+  } else if (fit && !follow) {
+    const pts = g.ahead.features.flatMap(f => f.geometry.coordinates);
+    if (pts.length > 1) eng.fit(pts);
+  }
+}
+function aheadPoint(coords, r, m) {
+  let d = 0, p = r.point;
+  for (let i = r.seg + 1; i < coords.length; i++) { d += Ahead.dist(p, coords[i]); p = coords[i]; if (d >= m) return p; }
+  return coords[coords.length - 1];
+}
+
+// ---- 操作 ----
+function showView() {
+  $('pitch').value = Math.round(pitch);
+  $('pitchv').textContent = Math.round(pitch) + '°' + (eng && eng.id === 'google' && pitch > 67.5 ? '（Googleは67.5°まで）' : '');
+  $('far').value = Math.round(far * 10); $('farv').textContent = far.toFixed(1) + '倍';
+}
+function setView(p, f) {
+  userView({ pitch: p, far: f });
+  if (!eng || !eng.ready()) return;
+  if (follow && route) draw(); else eng.look({ pitch });
+}
+function setFollow(v) { follow = v; $('follow').classList.toggle('on', v); if (v) draw(); }
+function setAround(v) { around = v; $('around').classList.toggle('on', v); if (eng && eng.ready()) eng.around(v); }
+function setKm(v) { aheadKm = v; store.set('km', v); document.querySelectorAll('[data-km]').forEach(b => b.classList.toggle('on', +b.dataset.km === v)); draw(true); }
+function note(t) { $('note').innerHTML = t; }
+function showSetup(msg) {
+  $('tok').value = cfg.token; $('gkey').value = cfg.gkey; $('gmap').value = cfg.gmap;
+  $('setmsg').textContent = msg || ''; $('setup').style.display = 'block';
+}
+
+$('go').onclick = search;
+$('q').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); search(); } });
+document.querySelectorAll('[data-km]').forEach(b => b.onclick = () => setKm(+b.dataset.km));
+$('follow').onclick = () => setFollow(!follow);
+$('around').onclick = () => setAround(!around);
+$('gear').onclick = () => showSetup('');
+$('viewbtn').onclick = () => { const v = $('view'); v.hidden = !v.hidden; $('viewbtn').classList.toggle('on', !v.hidden); };
+$('pitch').addEventListener('input', e => setView(+e.target.value, far));
+$('far').addEventListener('input', e => setView(pitch, e.target.value / 10));
+$('north').onclick = () => { userView({ rot: 0 }); if (follow && route) draw(); else if (eng && eng.ready()) eng.look({ bearing: 0 }); };
+document.querySelectorAll('[data-prov]').forEach(b => b.onclick = () => { if (b.dataset.prov !== cfg.prov && ENGINES[b.dataset.prov].ok()) openMap(b.dataset.prov); });
+$('save').onclick = async () => {
+  const t = $('tok').value.trim(), gk = $('gkey').value.trim(), gm = $('gmap').value.trim();
+  if (t && !/^pk\./.test(t)) { $('setmsg').textContent = 'Mapboxは pk. で始まる公開用のキーを入れてください（sk. の秘密キーは使わないでください）。'; return; }
+  if (!t && !gk) { $('setmsg').textContent = 'MapboxかGoogleのどちらかのキーを入れてください。'; return; }
+  if (gk !== cfg.gkey && Google.loading) { $('setmsg').textContent = 'Googleのキーを変えたときは、ページを開き直すと反映されます。'; }
+  const changed = t !== cfg.token || gk !== cfg.gkey || gm !== cfg.gmap;
+  cfg.token = t; cfg.gkey = gk; cfg.gmap = gm;
+  store.set('token', t); store.set('gkey', gk); store.set('gmap', gm);
+  const prov = ENGINES[cfg.prov].ok() ? cfg.prov : (Mapbox.ok() ? 'mapbox' : 'google');
+  const s = $('start').value.trim(); startFix = null; store.set('start', s);
+  if (s) {
+    try { startFix = await ENGINES[prov].geocode(s); } catch (e) { startFix = null; }
+    if (!startFix) { $('setmsg').textContent = '出発地が見つかりませんでした。'; return; }
+    pos = null;
+  }
+  $('setup').style.display = 'none';
+  if (!eng || changed || prov !== cfg.prov) openMap(prov); else if (startFix) onPos(startFix);
+};
+
+try { dest = JSON.parse(store.get('dest') || 'null'); } catch (e) { dest = null; }
+if (dest) $('q').value = dest.name;
+$('start').value = store.get('start') || '';
+setKm(aheadKm); showView();
+const hasKey = Mapbox.ok() || Google.ok();
+if (!hasKey || (store.get('start') || '')) showSetup(hasKey ? '出発地を確かめて「保存して開く」を押してください。' : '');
+else openMap(ENGINES[cfg.prov].ok() ? cfg.prov : (Mapbox.ok() ? 'mapbox' : 'google'));
+window.__test = { decodePolyline, googleRoute };
+}
+</script>
+</body>
+</html>
