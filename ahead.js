@@ -75,7 +75,7 @@
       if (!LEVEL[p.level]) continue;
       const last = jams[jams.length - 1];
       if (last && p.from - last.to < 60) { last.to = p.to; last.worst = LEVEL[p.level] > LEVEL[last.worst] ? p.level : last.worst; }
-      else jams.push({ from: p.from, to: p.to, worst: p.level });
+      else jams.push({ from: p.from, to: p.to, worst: p.level, at: p.coords[0] });
     }
     return {
       seg: here.seg, off: here.off, point: here.point,
