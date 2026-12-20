@@ -65,6 +65,8 @@ body.panfold #jams,body.panfold #bottom>.row,body.panfold #view,body.panfold #ro
 #setup fieldset{border:1px solid var(--line);border-radius:14px;padding:4px 14px 14px;margin:18px 0 0}
 #setup legend{padding:0 6px}
 .me{width:22px;height:22px;border-radius:50%;border:3px solid #fff;background:#2b7bff;box-shadow:0 0 0 6px rgba(43,123,255,.25)}
+.meicon{width:44px;height:44px;filter:drop-shadow(0 0 4px #7fe0ff) drop-shadow(0 0 10px rgba(127,224,255,.6))}
+.meicon svg{width:100%;height:100%;display:block}
 </style>
 </head>
 <body>
@@ -107,6 +109,12 @@ body.panfold #jams,body.panfold #bottom>.row,body.panfold #view,body.panfold #ro
     <div class="row">
       <button id="north">向きを戻す</button>
       <button id="fx" class="on">演出</button>
+    </div>
+    <div class="row">
+      <span>自分の印</span>
+      <button data-icon="dot">青丸</button>
+      <button data-icon="cat">猫</button>
+      <button data-icon="bike">未来バイク</button>
       <span class="grow"></span>
       <span>地図</span>
       <button id="useMb" data-prov="mapbox">Mapbox</button>
@@ -160,6 +168,19 @@ let ropt = { noMotor: store.get('noMotor') === '1', noToll: store.get('noToll') 
 let via = null, alts = [], keepShape = null, again = false;
 let fxOn = store.get('fx') !== '0', lastR = null, authWarned = false;
 let eng = null, pos = null, startFix = null, dest = null, route = null, hint = 0, offCount = 0, fetchedAt = null, busy = false;
+
+// ====== 自分の印 ======
+// 猫：正面の顔で立てて表示。未来バイク：オリジナルの形を真上から見た図で、進む向きに回る
+const ICONS = {
+  cat: { upright: true,
+    path: 'M10 21 L12 5 L20 13 Q24 12 28 13 L36 5 L38 21 Q42 31 34 39 Q24 45 14 39 Q6 31 10 21 Z M16.5 25 a2.5 2.5 0 1 0 5 0 a2.5 2.5 0 1 0 -5 0 Z M26.5 25 a2.5 2.5 0 1 0 5 0 a2.5 2.5 0 1 0 -5 0 Z M22 31 L26 31 L24 33.5 Z' },
+  bike: { upright: false,
+    path: 'M22 1 L26 1 L26.5 8.5 L21.5 8.5 Z M24 9.5 Q31 14 30 23 L29 34 Q24 36.5 19 34 L18 23 Q17 14 24 9.5 Z M24 15 Q27 18.5 26.5 25 L21.5 25 Q21 18.5 24 15 Z M11 14.5 L18.6 14.5 L18.4 17.5 L11 17.5 Z M29.4 14.5 L37 14.5 L37 17.5 L29.6 17.5 Z M21.5 37 L26.5 37 L27 47 L21 47 Z' }
+};
+let meIcon = store.get('icon') || 'dot', myHead = 0, gpsHead = false;
+function iconSvg(k) {
+  return '<svg viewBox="0 0 48 48"><path fill-rule="evenodd" d="' + ICONS[k].path + '" fill="#eaf6ff" stroke="#7fe0ff" stroke-width="1.6" stroke-linejoin="round"/></svg>';
+}
 
 // ====== Mapbox（白い線画のスタイル、渋滞4段階） ======
 const Mapbox = {
@@ -246,12 +267,23 @@ const Mapbox = {
     m.on('zoomend', e => { if (e.originalEvent && follow) userView({ far: Math.pow(2, baseZoom() - m.getZoom()) }); });
     m.on('rotateend', e => { if (e.originalEvent && follow) userView({ rot: m.getBearing() - lastHead }); });
     this.watchLong();
-    const el = document.createElement('div'); el.className = 'me';
-    this.me = new mapboxgl.Marker({ element: el });
+    this.me = null; this.meKind = null;
   },
-  remove() { this.viaM = null; if (this.map) this.map.remove(); this.map = null; },
+  makeMe() {
+    if (this.me) this.me.remove();
+    const el = document.createElement('div'), ic = ICONS[meIcon];
+    if (ic) { el.className = 'meicon'; el.innerHTML = iconSvg(meIcon); } else el.className = 'me';
+    // バイクは地面に寝かせて進む向きに回す。猫と青丸は立てたまま
+    this.me = new mapboxgl.Marker(ic && !ic.upright ? { element: el, rotationAlignment: 'map', pitchAlignment: 'map' } : { element: el });
+    this.meKind = meIcon;
+  },
+  remove() { this.viaM = null; this.me = null; if (this.map) this.map.remove(); this.map = null; },
   ready() { return !!(this.map && this.map.isStyleLoaded() && this.map.getSource('ahead')); },
-  setMe(p) { this.me.setLngLat(p).addTo(this.map); },
+  setMe(p) {
+    if (!this.me || this.meKind !== meIcon) this.makeMe();
+    this.me.setLngLat(p).addTo(this.map);
+    if (ICONS[meIcon] && !ICONS[meIcon].upright) this.me.setRotation(myHead);
+  },
   jump(p) { this.map.jumpTo({ center: p }); },
   async search(q) {
     const near = pos ? '&proximity=' + pos.join(',') : '';
@@ -390,7 +422,13 @@ const Google = {
   },
   remove() { this.setVia(null); this.clear(); if (this.me) this.me.setMap(null); if (this.traffic) this.traffic.setMap(null); this.map = null; $('map').innerHTML = ''; },
   ready() { return !!this.map; },
-  setMe(p) { this.me.setPosition({ lat: p[1], lng: p[0] }); this.me.setMap(this.map); },
+  setMe(p) {
+    const ic = ICONS[meIcon];
+    this.me.setIcon(ic ? { path: ic.path, fillColor: '#eaf6ff', fillOpacity: 1, strokeColor: '#7fe0ff', strokeWeight: 2, scale: 0.9,
+      anchor: new google.maps.Point(24, 24), rotation: ic.upright ? 0 : myHead - (this.map.getHeading() || 0) }
+      : { path: google.maps.SymbolPath.CIRCLE, scale: 9, fillColor: '#2b7bff', fillOpacity: 1, strokeColor: '#ffffff', strokeWeight: 3 });
+    this.me.setPosition({ lat: p[1], lng: p[0] }); this.me.setMap(this.map);
+  },
   jump(p) { this.map.setCenter({ lat: p[1], lng: p[0] }); },
   async search(q) {
     const body = { textQuery: q, languageCode: 'ja', regionCode: 'JP', pageSize: 6 };
@@ -516,7 +554,13 @@ function watch() {
   if (watching) return;
   if (!navigator.geolocation) { note('このブラウザでは現在地が使えません。設定で出発地を入れてください。'); return; }
   watching = true;
-  navigator.geolocation.watchPosition(p => onPos([p.coords.longitude, p.coords.latitude]),
+  navigator.geolocation.watchPosition(p => {
+    const h = p.coords.heading, v = p.coords.speed;
+    // 動いているときはGPSの向き、止まっているときはルートの向きを使う
+    gpsHead = h != null && !isNaN(h) && v != null && v > 1;
+    if (gpsHead) myHead = h;
+    onPos([p.coords.longitude, p.coords.latitude]);
+  },
     e => note('現在地が取れませんでした（' + esc(e.message) + '）。設定で出発地を入れることもできます。'),
     { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 });
 }
@@ -612,6 +656,8 @@ function draw(fit) {
   const g = Ahead.toGeoJSON(r);
   if (via && Ahead.dist(pos, via) < 80) { via = null; eng.setVia(null); $('viaclear').hidden = true; $('vianote').textContent = ''; }
   lastR = r;
+  if (!gpsHead) myHead = Ahead.bearing(r.point, aheadPoint(route.coords, r, 60));
+  eng.setMe(pos);
   const labels = r.jams.map(j => ({ at: j.at, color: COLOR[j.worst], text: km(j.from) + '先 ' + LABEL[j.worst] }));
   eng.show(g, labels);
   eng.dim(fxOn);
@@ -704,6 +750,12 @@ $('alts').addEventListener('click', e => {
 });
 $('viaclear').onclick = () => setVia(null);
 $('fx').onclick = () => setFx(!fxOn);
+const showIcon = () => document.querySelectorAll('[data-icon]').forEach(b => b.classList.toggle('on', b.dataset.icon === meIcon));
+document.querySelectorAll('[data-icon]').forEach(b => b.onclick = () => {
+  meIcon = b.dataset.icon; store.set('icon', meIcon); showIcon();
+  if (pos && eng && eng.ready()) eng.setMe(pos);
+});
+showIcon();
 $('viewbtn').onclick = () => { const v = $('view'); v.hidden = !v.hidden; $('viewbtn').classList.toggle('on', !v.hidden); };
 $('pitch').addEventListener('input', e => setView(+e.target.value, far));
 $('far').addEventListener('input', e => setView(pitch, e.target.value / 10));
