@@ -23,6 +23,19 @@ button:focus-visible,input:focus-visible{outline:2px solid #7fb2ff;outline-offse
 input{width:100%;min-height:44px;font-size:16px;background:#0e1424;border:1px solid var(--line);border-radius:12px;padding:0 12px}
 #top{position:fixed;left:0;right:0;top:0;padding:calc(var(--safe-t) + 10px) 12px 10px;display:flex;gap:8px;background:linear-gradient(var(--bg),transparent)}
 #top input{flex:1}
+#topfold{flex:none}
+body.topfold #q,body.topfold #go,body.topfold #results{display:none!important}
+#grip{display:block;width:100%;min-height:28px;padding:0;margin:-8px 0 4px;border:0;background:none}
+#grip i{display:block;width:44px;height:5px;border-radius:3px;background:rgba(255,255,255,.35);margin:0 auto}
+body.panfold #jams,body.panfold #bottom>.row,body.panfold #view,body.panfold #routes,body.panfold #note{display:none!important}
+#routes{margin-top:8px;border-top:1px solid var(--line);padding-top:8px}
+#routes label{display:flex;gap:10px;align-items:center;min-height:40px}
+#routes input[type=checkbox]{width:22px;min-height:22px;height:22px;accent-color:#fff}
+#alts{display:grid;gap:6px;margin:8px 0}
+#alts button{text-align:left;padding:8px 12px}
+#alts small{display:block;color:var(--dim)}
+#alts button.on small{color:#3a4252}
+.via{width:26px;height:26px;border-radius:50%;background:#fff;color:#04060b;font:700 13px/26px sans-serif;text-align:center;border:3px solid #2b7bff;box-shadow:0 2px 8px rgba(0,0,0,.6)}
 #results{position:fixed;left:12px;right:12px;top:calc(var(--safe-t) + 62px);background:var(--panel);border:1px solid var(--line);border-radius:14px;max-height:50vh;overflow:auto;display:none}
 #results button{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);border-radius:0;background:none;padding:10px 14px}
 #results small{display:block;color:var(--dim)}
@@ -60,11 +73,13 @@ input{width:100%;min-height:44px;font-size:16px;background:#0e1424;border:1px so
 <div id="top">
   <input id="q" placeholder="行き先（地名・住所・施設）" autocomplete="off" enterkeyhint="search">
   <button id="go">検索</button>
+  <button id="topfold" aria-label="検索欄をたたむ">たたむ</button>
 </div>
 <div id="results"></div>
 <button id="locate" aria-label="現在地に戻る"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg></button>
 
 <div id="bottom">
+  <button id="grip" aria-label="下のパネルをたたむ・広げる"><i></i></button>
   <div id="sum"><span id="ahead">行き先を入れてください</span><span id="eta"></span></div>
   <ul id="jams"></ul>
   <div class="row">
@@ -73,8 +88,16 @@ input{width:100%;min-height:44px;font-size:16px;background:#0e1424;border:1px so
     <span class="grow"></span>
     <button id="follow" class="on">追従</button>
     <button id="around">周辺</button>
+    <button id="routebtn">ルート</button>
     <button id="viewbtn">見え方</button>
     <button id="gear" aria-label="設定">設定</button>
+  </div>
+  <div id="routes" hidden>
+    <label><input type="checkbox" id="noMotor"> 高速道路を使わない</label>
+    <label><input type="checkbox" id="noToll"> 有料道路を使わない</label>
+    <div id="alts"></div>
+    <div class="row"><span id="vianote" class="grow"></span><button id="viaclear" hidden>経由地を消す</button></div>
+    <p id="routehint" style="color:var(--dim);font-size:13px;margin:4px 0 0">地図を長押しすると経由地を置けます。経由地は指で動かせ、離すとルートを引き直します。</p>
   </div>
   <div id="view" hidden>
     <label for="pitch">角度 <span id="pitchv"></span></label>
@@ -133,6 +156,8 @@ const cfg = { token: store.get('token') || '', gkey: store.get('gkey') || '', gm
 let aheadKm = +(store.get('km') || 5);
 let follow = true, around = false, touching = false, touchedAt = 0, lastHead = 0;
 let pitch = +(store.get('pitch') || 62), far = +(store.get('far') || 1), rot = +(store.get('rot') || 0);
+let ropt = { noMotor: store.get('noMotor') === '1', noToll: store.get('noToll') === '1' };
+let via = null, alts = [], keepShape = null, again = false;
 let fxOn = store.get('fx') !== '0', lastR = null, authWarned = false;
 let eng = null, pos = null, startFix = null, dest = null, route = null, hint = 0, offCount = 0, fetchedAt = null, busy = false;
 
@@ -220,10 +245,11 @@ const Mapbox = {
     m.on('pitchend', e => { if (e.originalEvent) userView({ pitch: m.getPitch() }); });
     m.on('zoomend', e => { if (e.originalEvent && follow) userView({ far: Math.pow(2, baseZoom() - m.getZoom()) }); });
     m.on('rotateend', e => { if (e.originalEvent && follow) userView({ rot: m.getBearing() - lastHead }); });
+    this.watchLong();
     const el = document.createElement('div'); el.className = 'me';
     this.me = new mapboxgl.Marker({ element: el });
   },
-  remove() { if (this.map) this.map.remove(); this.map = null; },
+  remove() { this.viaM = null; if (this.map) this.map.remove(); this.map = null; },
   ready() { return !!(this.map && this.map.isStyleLoaded() && this.map.getSource('ahead')); },
   setMe(p) { this.me.setLngLat(p).addTo(this.map); },
   jump(p) { this.map.jumpTo({ center: p }); },
@@ -238,13 +264,38 @@ const Mapbox = {
     }
     return list.map(f => { const p = f.properties || {}; return { name: p.name || p.full_address, addr: p.full_address || p.place_formatted || '', at: f.geometry.coordinates }; });
   },
-  async route(from, to) {
-    const r = await fetch('https://api.mapbox.com/directions/v5/mapbox/driving-traffic/' + from.join(',') + ';' + to.join(',') +
-      '?annotations=congestion&overview=full&geometries=geojson&language=ja&access_token=' + cfg.token);
+  // 1回の取得で最大3本（経由地があるときは1本）。除外や別ルートをつけても取得は1回分
+  async route(from, to, o) {
+    const pts = [from].concat(o.via ? [o.via] : [], [to]).map(p => p.join(',')).join(';');
+    const ex = [o.noMotor && 'motorway', o.noToll && 'toll'].filter(Boolean).join(',');
+    const r = await fetch('https://api.mapbox.com/directions/v5/mapbox/driving-traffic/' + pts +
+      '?annotations=congestion&overview=full&geometries=geojson&language=ja' + (o.via ? '' : '&alternatives=true') +
+      (ex ? '&exclude=' + ex : '') + '&access_token=' + cfg.token);
     const j = await r.json();
     if (!r.ok || !j.routes || !j.routes.length) throw new Error(j.message || j.code || r.status);
-    const rt = j.routes[0];
-    return { coords: rt.geometry.coordinates, cong: rt.legs.flatMap(l => (l.annotation && l.annotation.congestion) || []), sec: rt.duration, m: rt.distance };
+    return j.routes.map(rt => ({ coords: rt.geometry.coordinates, cong: rt.legs.flatMap(l => (l.annotation && l.annotation.congestion) || []), sec: rt.duration, m: rt.distance }));
+  },
+  // 経由地の印（指で動かせる）
+  setVia(p) {
+    if (!p) { if (this.viaM) this.viaM.remove(); this.viaM = null; return; }
+    if (!this.viaM) {
+      const el = document.createElement('div'); el.className = 'via'; el.textContent = '経';
+      this.viaM = new mapboxgl.Marker({ element: el, draggable: true }).setLngLat(p).addTo(this.map);
+      this.viaM.on('dragend', () => { const l = this.viaM.getLngLat(); setVia([l.lng, l.lat]); });
+    } else this.viaM.setLngLat(p);
+  },
+  // 長押しで経由地を置く（1本指で0.6秒、ほとんど動かさなかったとき）
+  watchLong() {
+    const c = this.map.getCanvas(); let t = null, sx = 0, sy = 0;
+    const stop = () => { clearTimeout(t); t = null; };
+    c.addEventListener('touchstart', e => {
+      stop(); if (e.touches.length !== 1) return;
+      const a = e.touches[0], r = c.getBoundingClientRect(); sx = a.clientX; sy = a.clientY;
+      t = setTimeout(() => { const l = this.map.unproject([sx - r.left, sy - r.top]); setVia([l.lng, l.lat]); }, 600);
+    }, { passive: true });
+    c.addEventListener('touchmove', e => { const a = e.touches[0]; if (a && Math.hypot(a.clientX - sx, a.clientY - sy) > 10) stop(); }, { passive: true });
+    c.addEventListener('touchend', stop, { passive: true });
+    this.map.on('contextmenu', e => setVia([e.lngLat.lng, e.lngLat.lat])); // パソコンでは右クリック
   },
   show(g, labels) {
     for (const k of ['behind', 'rest', 'ahead']) this.map.getSource(k).setData(g[k]);
@@ -324,6 +375,7 @@ const Google = {
       this.me = new google.maps.Marker({ clickable: false, zIndex: 9,
         icon: { path: google.maps.SymbolPath.CIRCLE, scale: 9, fillColor: '#2b7bff', fillOpacity: 1, strokeColor: '#ffffff', strokeWeight: 3 } });
       m.addListener('dragstart', () => setFollow(false));
+      m.addListener('contextmenu', e => setVia([e.latLng.lng(), e.latLng.lat()])); // 長押し・右クリックで経由地
       watchTouch($('map'));
       // 指で傾けた・広げた・回した見え方を覚える
       m.addListener('idle', () => {
@@ -336,7 +388,7 @@ const Google = {
       ready();
     }).catch(() => note('Googleの地図を読み込めませんでした。電波とキーを確認してください。'));
   },
-  remove() { this.clear(); if (this.me) this.me.setMap(null); if (this.traffic) this.traffic.setMap(null); this.map = null; $('map').innerHTML = ''; },
+  remove() { this.setVia(null); this.clear(); if (this.me) this.me.setMap(null); if (this.traffic) this.traffic.setMap(null); this.map = null; $('map').innerHTML = ''; },
   ready() { return !!this.map; },
   setMe(p) { this.me.setPosition({ lat: p[1], lng: p[0] }); this.me.setMap(this.map); },
   jump(p) { this.map.setCenter({ lat: p[1], lng: p[0] }); },
@@ -349,18 +401,28 @@ const Google = {
     if (!r.ok) return [];
     return ((await r.json()).places || []).map(p => ({ name: p.displayName && p.displayName.text, addr: p.formattedAddress, at: [p.location.longitude, p.location.latitude] }));
   },
-  async route(from, to) {
+  async route(from, to, o) {
     const ll = p => ({ location: { latLng: { latitude: p[1], longitude: p[0] } } });
+    const extra = { routeModifiers: { avoidHighways: !!o.noMotor, avoidTolls: !!o.noToll } };
+    if (o.via) extra.intermediates = [ll(o.via)]; else extra.computeAlternativeRoutes = true;
     const r = await fetch('https://routes.googleapis.com/directions/v2:computeRoutes', { method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': cfg.gkey,
         'X-Goog-FieldMask': 'routes.duration,routes.distanceMeters,routes.polyline.encodedPolyline,routes.travelAdvisory.speedReadingIntervals' },
-      body: JSON.stringify({ origin: ll(from), destination: ll(to), travelMode: 'DRIVE', routingPreference: 'TRAFFIC_AWARE',
-        extraComputations: ['TRAFFIC_ON_POLYLINE'], languageCode: 'ja', regionCode: 'JP' }) });
+      body: JSON.stringify(Object.assign({ origin: ll(from), destination: ll(to), travelMode: 'DRIVE', routingPreference: 'TRAFFIC_AWARE',
+        extraComputations: ['TRAFFIC_ON_POLYLINE'], languageCode: 'ja', regionCode: 'JP' }, extra)) });
     const j = await r.json();
     if (!r.ok || !j.routes || !j.routes.length) throw new Error((j.error && j.error.message) || r.status);
-    const rt = j.routes[0];
-    return Object.assign(googleRoute(rt.polyline.encodedPolyline, (rt.travelAdvisory && rt.travelAdvisory.speedReadingIntervals) || []),
-      { sec: parseFloat(rt.duration) || 0, m: rt.distanceMeters || 0 });
+    return j.routes.map(rt => Object.assign(googleRoute(rt.polyline.encodedPolyline, (rt.travelAdvisory && rt.travelAdvisory.speedReadingIntervals) || []),
+      { sec: parseFloat(rt.duration) || 0, m: rt.distanceMeters || 0 }));
+  },
+  setVia(p) {
+    if (!p) { if (this.viaM) this.viaM.setMap(null); this.viaM = null; return; }
+    if (!this.viaM) {
+      this.viaM = new google.maps.Marker({ map: this.map, draggable: true, zIndex: 10, label: { text: '経', color: '#04060b', fontWeight: '700' },
+        icon: { path: google.maps.SymbolPath.CIRCLE, scale: 12, fillColor: '#ffffff', fillOpacity: 1, strokeColor: '#2b7bff', strokeWeight: 3 } });
+      this.viaM.addListener('dragend', e => setVia([e.latLng.lng(), e.latLng.lat()]));
+    }
+    this.viaM.setPosition({ lat: p[1], lng: p[0] });
   },
   clear() { for (const l of this.lines) l.setMap(null); this.lines = []; },
   show(g, labels) {
@@ -442,6 +504,7 @@ function openMap(prov) {
     if (me !== eng) return;
     setAround(around);
     if (pos) { eng.setMe(pos); if (!route) eng.jump(pos); }
+    if (via) eng.setVia(via);
     if (dest) plan(); // 地図の会社ごとにルートと渋滞を取り直す
   });
   route = null;
@@ -494,16 +557,45 @@ function pick(d) {
 async function plan() {
   if (!dest || !eng || !eng.ready()) return;
   if (!pos) { note('現在地を待っています…'); return; }
-  if (busy) return; busy = true;
+  if (busy) { again = true; return; } busy = true;
   const using = eng;
   try {
-    const r = await using.route(pos, dest.at);
+    const list = await using.route(pos, dest.at, { noMotor: ropt.noMotor, noToll: ropt.noToll, via });
     if (using !== eng) return;
+    alts = list;
+    // 別ルートを選んでいたら、取り直しても一番形の近いものを使い続ける
+    const r = keepShape ? list.reduce((b, x) => overlap(x.coords, keepShape) > overlap(b.coords, keepShape) ? x : b, list[0]) : list[0];
     route = r; hint = 0; offCount = 0; fetchedAt = new Date();
+    showAlts();
     note((eng.id === 'google' ? 'Google' : 'Mapbox') + 'の渋滞情報です。運転中は画面を見ないでください。');
     draw(true);
   } catch (e) { note('ルートが取れませんでした（' + esc(e.message) + '）'); }
-  finally { busy = false; }
+  finally { busy = false; if (again) { again = false; plan(); } }
+}
+// ルートの形の近さ：rの点のうち、shapeから60m以内にある割合
+function overlap(c, shape) {
+  const step = Math.max(1, Math.floor(c.length / 60)); let hit = 0, n = 0;
+  for (let i = 0; i < c.length; i += step) {
+    n++;
+    for (let k = 0; k < shape.length - 1; k += 1) { if (Ahead.dist(c[i], shape[k]) < 60) { hit++; break; } }
+  }
+  return n ? hit / n : 0;
+}
+function showAlts() {
+  const box = $('alts');
+  if (!alts.length) { box.innerHTML = ''; return; }
+  box.innerHTML = alts.map((a, i) => {
+    const jams = Ahead.slice(a.coords, a.cong, a.coords[0], a.m + 1).jams.length;
+    return '<button data-alt="' + i + '"' + (a === route ? ' class="on"' : '') + '>' + (i === 0 ? 'おすすめ' : '別ルート' + i) +
+      '<small>約' + Math.round(a.sec / 60) + '分 ・ ' + km(a.m) + ' ・ 渋滞' + jams + 'か所</small></button>';
+  }).join('') + (alts.length === 1 && !via ? '<small style="color:var(--dim)">ほかの候補は見つかりませんでした</small>' : '');
+}
+function setVia(p) {
+  via = p; keepShape = null;
+  if (eng && eng.ready()) eng.setVia(p);
+  $('viaclear').hidden = !p; $('vianote').textContent = p ? '経由地あり（別ルートの候補は出ません）' : '';
+  if (p) { $('routes').hidden = false; $('routebtn').classList.add('on'); document.body.classList.remove('panfold'); }
+  plan();
 }
 setInterval(() => { if (dest && document.visibilityState === 'visible') plan(); }, 3 * 60 * 1000);
 document.addEventListener('visibilitychange', () => {
@@ -518,6 +610,7 @@ function draw(fit) {
   hint = r.seg;
   if (r.off > 150) { if (++offCount >= 2) { offCount = 0; note('ルートから外れたので引き直します…'); plan(); } } else offCount = 0;
   const g = Ahead.toGeoJSON(r);
+  if (via && Ahead.dist(pos, via) < 80) { via = null; eng.setVia(null); $('viaclear').hidden = true; $('vianote').textContent = ''; }
   lastR = r;
   const labels = r.jams.map(j => ({ at: j.at, color: COLOR[j.worst], text: km(j.from) + '先 ' + LABEL[j.worst] }));
   eng.show(g, labels);
@@ -594,6 +687,22 @@ $('around').onclick = () => setAround(!around);
 $('gear').onclick = () => showSetup('');
 $('closex').onclick = hideSetup; $('cancel').onclick = hideSetup;
 $('locate').onclick = locate;
+// たたむ：上の検索欄と下のパネル
+const fold = (cls, v) => { document.body.classList.toggle(cls, v); store.set(cls, v ? '1' : '0'); };
+$('topfold').onclick = () => { const v = !document.body.classList.contains('topfold'); fold('topfold', v); $('topfold').textContent = v ? '検索' : 'たたむ'; };
+$('grip').onclick = () => fold('panfold', !document.body.classList.contains('panfold'));
+$('sum').onclick = () => { if (document.body.classList.contains('panfold')) fold('panfold', false); };
+if (store.get('topfold') === '1') { document.body.classList.add('topfold'); $('topfold').textContent = '検索'; }
+if (store.get('panfold') === '1') document.body.classList.add('panfold');
+// ルートの設定
+$('routebtn').onclick = () => { const r = $('routes'); r.hidden = !r.hidden; $('routebtn').classList.toggle('on', !r.hidden); };
+$('noMotor').checked = ropt.noMotor; $('noToll').checked = ropt.noToll;
+for (const k of ['noMotor', 'noToll']) $(k).onchange = e => { ropt[k] = e.target.checked; store.set(k, e.target.checked ? '1' : '0'); keepShape = null; plan(); };
+$('alts').addEventListener('click', e => {
+  const b = e.target.closest('[data-alt]'); if (!b) return;
+  route = alts[+b.dataset.alt]; keepShape = route.coords; hint = 0; showAlts(); draw(true);
+});
+$('viaclear').onclick = () => setVia(null);
 $('fx').onclick = () => setFx(!fxOn);
 $('viewbtn').onclick = () => { const v = $('view'); v.hidden = !v.hidden; $('viewbtn').classList.toggle('on', !v.hidden); };
 $('pitch').addEventListener('input', e => setView(+e.target.value, far));
