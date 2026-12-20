@@ -39,6 +39,14 @@ body.panfold #jams,body.panfold #bottom>.row,body.panfold #view,body.panfold #ro
 #results{position:fixed;left:12px;right:12px;top:calc(var(--safe-t) + 62px);background:var(--panel);border:1px solid var(--line);border-radius:14px;max-height:50vh;overflow:auto;display:none}
 #results button{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);border-radius:0;background:none;padding:10px 14px}
 #results small{display:block;color:var(--dim)}
+#favs{position:fixed;left:12px;right:12px;top:calc(var(--safe-t) + 62px);background:var(--panel);border:1px solid var(--line);border-radius:14px;max-height:60vh;overflow:auto;padding:10px;z-index:3}
+#favs .fav{display:flex;gap:6px;align-items:center;border-bottom:1px solid var(--line);padding:4px 0}
+#favs .fav button:first-child{flex:1;text-align:left;border:0;background:none}
+#favs .add{display:flex;gap:6px;margin-top:8px}
+body.topfold #favs{display:none!important}
+#depart{display:grid;gap:4px;margin:6px 0}
+#depart div{display:flex;justify-content:space-between;gap:8px;padding:6px 0;border-top:1px solid var(--line)}
+#late{font-weight:700}
 #bottom{position:fixed;left:0;right:0;bottom:0;padding:12px 12px calc(var(--safe-b) + 12px);background:var(--panel);border-top:1px solid var(--line)}
 #sum{display:flex;gap:16px;align-items:baseline;flex-wrap:wrap}
 #sum b{font-size:24px}
@@ -75,14 +83,20 @@ body.panfold #jams,body.panfold #bottom>.row,body.panfold #view,body.panfold #ro
 <div id="top">
   <input id="q" placeholder="行き先（地名・住所・施設）" autocomplete="off" enterkeyhint="search">
   <button id="go">検索</button>
+  <button id="favbtn" aria-label="お気に入り">★</button>
   <button id="topfold" aria-label="検索欄をたたむ">たたむ</button>
 </div>
 <div id="results"></div>
+<div id="favs" hidden>
+  <div id="favlist"></div>
+  <div class="add"><input id="favname" placeholder="名前（例：家）" autocomplete="off"><button id="favadd">今の行き先を登録</button></div>
+  <p style="color:var(--dim);font-size:13px;margin:6px 0 0">お気に入りはこのiPhoneのブラウザにだけ保存されます。</p>
+</div>
 <button id="locate" aria-label="現在地に戻る"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg></button>
 
 <div id="bottom">
   <button id="grip" aria-label="下のパネルをたたむ・広げる"><i></i></button>
-  <div id="sum"><span id="ahead">行き先を入れてください</span><span id="eta"></span></div>
+  <div id="sum"><span id="ahead">行き先を入れてください</span><span id="eta"></span><span id="late"></span></div>
   <ul id="jams"></ul>
   <div class="row">
     <span>先</span>
@@ -99,6 +113,8 @@ body.panfold #jams,body.panfold #bottom>.row,body.panfold #view,body.panfold #ro
     <label><input type="checkbox" id="noToll"> 有料道路を使わない</label>
     <div id="alts"></div>
     <div class="row"><span id="vianote" class="grow"></span><button id="viaclear" hidden>経由地を消す</button></div>
+    <div class="row"><button id="departbtn">出発時刻を比べる</button><span style="color:var(--dim);font-size:13px">今・30分後・1時間後</span></div>
+    <div id="depart"></div>
     <p id="routehint" style="color:var(--dim);font-size:13px;margin:4px 0 0">地図を長押しすると経由地を置けます。経由地は指で動かせ、離すとルートを引き直します。</p>
   </div>
   <div id="view" hidden>
@@ -109,6 +125,12 @@ body.panfold #jams,body.panfold #bottom>.row,body.panfold #view,body.panfold #ro
     <div class="row">
       <button id="north">向きを戻す</button>
       <button id="fx" class="on">演出</button>
+    </div>
+    <div class="row">
+      <span>知らせ</span>
+      <button id="beep">音</button>
+      <button id="voice">読み上げ</button>
+      <button id="trysay">試す</button>
     </div>
     <div class="row">
       <span>自分の印</span>
@@ -302,10 +324,10 @@ const Mapbox = {
     const ex = [o.noMotor && 'motorway', o.noToll && 'toll'].filter(Boolean).join(',');
     const r = await fetch('https://api.mapbox.com/directions/v5/mapbox/driving-traffic/' + pts +
       '?annotations=congestion&overview=full&geometries=geojson&language=ja' + (o.via ? '' : '&alternatives=true') +
-      (ex ? '&exclude=' + ex : '') + '&access_token=' + cfg.token);
+      (ex ? '&exclude=' + ex : '') + (o.departAt ? '&depart_at=' + encodeURIComponent(o.departAt) : '') + '&access_token=' + cfg.token);
     const j = await r.json();
     if (!r.ok || !j.routes || !j.routes.length) throw new Error(j.message || j.code || r.status);
-    return j.routes.map(rt => ({ coords: rt.geometry.coordinates, cong: rt.legs.flatMap(l => (l.annotation && l.annotation.congestion) || []), sec: rt.duration, m: rt.distance }));
+    return j.routes.map(rt => ({ coords: rt.geometry.coordinates, cong: rt.legs.flatMap(l => (l.annotation && l.annotation.congestion) || []), sec: rt.duration, m: rt.distance, typ: rt.duration_typical || null }));
   },
   // 経由地の印（指で動かせる）
   setVia(p) {
@@ -443,15 +465,16 @@ const Google = {
     const ll = p => ({ location: { latLng: { latitude: p[1], longitude: p[0] } } });
     const extra = { routeModifiers: { avoidHighways: !!o.noMotor, avoidTolls: !!o.noToll } };
     if (o.via) extra.intermediates = [ll(o.via)]; else extra.computeAlternativeRoutes = true;
+    if (o.departAt) { extra.departureTime = new Date(o.departAt).toISOString(); extra.computeAlternativeRoutes = false; }
     const r = await fetch('https://routes.googleapis.com/directions/v2:computeRoutes', { method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': cfg.gkey,
-        'X-Goog-FieldMask': 'routes.duration,routes.distanceMeters,routes.polyline.encodedPolyline,routes.travelAdvisory.speedReadingIntervals' },
+        'X-Goog-FieldMask': 'routes.duration,routes.staticDuration,routes.distanceMeters,routes.polyline.encodedPolyline,routes.travelAdvisory.speedReadingIntervals' },
       body: JSON.stringify(Object.assign({ origin: ll(from), destination: ll(to), travelMode: 'DRIVE', routingPreference: 'TRAFFIC_AWARE',
         extraComputations: ['TRAFFIC_ON_POLYLINE'], languageCode: 'ja', regionCode: 'JP' }, extra)) });
     const j = await r.json();
     if (!r.ok || !j.routes || !j.routes.length) throw new Error((j.error && j.error.message) || r.status);
     return j.routes.map(rt => Object.assign(googleRoute(rt.polyline.encodedPolyline, (rt.travelAdvisory && rt.travelAdvisory.speedReadingIntervals) || []),
-      { sec: parseFloat(rt.duration) || 0, m: rt.distanceMeters || 0 }));
+      { sec: parseFloat(rt.duration) || 0, m: rt.distanceMeters || 0, typ: parseFloat(rt.staticDuration) || null }));
   },
   setVia(p) {
     if (!p) { if (this.viaM) this.viaM.setMap(null); this.viaM = null; return; }
@@ -594,7 +617,7 @@ async function search() {
 function pick(d) {
   dest = { name: d.name, at: d.at }; store.set('dest', JSON.stringify(dest));
   $('q').value = d.name; $('results').style.display = 'none'; $('q').blur();
-  route = null; setFollow(true); plan();
+  route = null; heard = new Map(); $('depart').innerHTML = ''; setFollow(true); plan();
 }
 
 // ---- ルートと渋滞の取得 ----
@@ -616,6 +639,73 @@ async function plan() {
   } catch (e) { note('ルートが取れませんでした（' + esc(e.message) + '）'); }
   finally { busy = false; if (again) { again = false; plan(); } }
 }
+// ---- 知らせ（音・読み上げ） ----
+// 先の区間に新しい渋滞が出たときと、同じ渋滞がひどくなったときだけ知らせる
+let beepOn = store.get('beep') === '1', voiceOn = store.get('voice') === '1', heard = new Map(), lastSay = 0, actx = null;
+function spokenDist(m) { return m < 1000 ? Math.max(100, Math.round(m / 100) * 100) + 'メートル先' : (Math.round(m / 100) / 10) + 'キロ先'; }
+function beep(times) {
+  try {
+    actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+    for (let i = 0; i < times; i++) {
+      const o = actx.createOscillator(), g = actx.createGain(), t0 = actx.currentTime + i * 0.25;
+      o.frequency.value = 880; g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(0.3, t0 + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.18);
+      o.connect(g); g.connect(actx.destination); o.start(t0); o.stop(t0 + 0.2);
+    }
+  } catch (e) {}
+  if (navigator.vibrate) navigator.vibrate([120, 80, 120]); // iPhoneのSafariでは震えない
+}
+function say(text) {
+  try { const u = new SpeechSynthesisUtterance(text); u.lang = 'ja-JP'; u.rate = 1.05; speechSynthesis.cancel(); speechSynthesis.speak(u); } catch (e) {}
+}
+function announce(r) {
+  const now = Date.now(), news = [];
+  for (const j of r.jams) {
+    const key = Math.round((r.doneM + j.from) / 300); // ルート上の位置で同じ渋滞かを見分ける
+    const lv = Ahead.LEVEL[j.worst], before = heard.get(key);
+    if (before == null || lv > before) news.push({ j, worse: before != null });
+    heard.set(key, Math.max(lv, before || 0));
+  }
+  if (!news.length || (!beepOn && !voiceOn) || now - lastSay < 20000) return;
+  lastSay = now;
+  const n = news[0];
+  if (beepOn) beep(n.j.worst === 'moderate' ? 1 : 2);
+  if (voiceOn) say(spokenDist(n.j.from) + '、' + LABEL[n.j.worst] + (n.worse ? 'がひどくなりました' : 'です'));
+}
+function setAlert(k, v) {
+  if (k === 'beep') beepOn = v; else voiceOn = v;
+  store.set(k, v ? '1' : '0'); $(k).classList.toggle('on', v);
+  if (v) { if (k === 'beep') beep(1); else say('知らせをオンにしました'); } // iPhoneは押したときに一度鳴らすと、あとで鳴らせる
+}
+
+// ---- 出発時刻の比較（今・30分後・1時間後。押したときだけ2回分多く取る） ----
+async function compareDepart() {
+  if (!dest || !pos || !eng || !eng.ready()) { $('depart').textContent = '先に行き先を決めてください。'; return; }
+  $('depart').textContent = '調べています…';
+  const fmt = d => d.toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' });
+  const local = d => { const z = n => String(n).padStart(2, '0'); return d.getFullYear() + '-' + z(d.getMonth() + 1) + '-' + z(d.getDate()) + 'T' + z(d.getHours()) + ':' + z(d.getMinutes()); };
+  const rows = [];
+  for (const add of [0, 30, 60]) {
+    const d = new Date(Date.now() + add * 60000);
+    try {
+      const o = { noMotor: ropt.noMotor, noToll: ropt.noToll, via };
+      if (add) o.departAt = local(d);
+      const r = add ? (await eng.route(pos, dest.at, o))[0] : route;
+      rows.push({ label: add ? add + '分後（' + fmt(d) + '発）' : '今（' + fmt(d) + '発）', sec: r.sec, arrive: new Date(d.getTime() + r.sec * 1000) });
+    } catch (e) { rows.push({ label: add + '分後', err: true }); }
+  }
+  const best = Math.min(...rows.filter(x => !x.err).map(x => x.sec));
+  $('depart').innerHTML = rows.map(x => '<div><span>' + esc(x.label) + '</span><span>' + (x.err ? '取れませんでした' :
+    (x.sec === best ? '<b>' : '') + '約' + Math.round(x.sec / 60) + '分・' + fmt(x.arrive) + '着' + (x.sec === best ? '</b>' : '')) + '</span></div>').join('');
+}
+
+// ---- お気に入り（このブラウザの中だけに保存） ----
+const loadFavs = () => { try { return JSON.parse(store.get('favs') || '[]'); } catch (e) { return []; } };
+function showFavs() {
+  const f = loadFavs();
+  $('favlist').innerHTML = f.length ? f.map((x, i) => '<div class="fav"><button data-go="' + i + '">' + esc(x.name) + '</button><button data-del="' + i + '" aria-label="削除">消す</button></div>').join('')
+    : '<p style="color:var(--dim);margin:4px 0">まだありません。行き先を決めてから名前をつけて登録できます。</p>';
+}
+
 // ルートの形の近さ：rの点のうち、shapeから60m以内にある割合
 function overlap(c, shape) {
   const step = Math.max(1, Math.floor(c.length / 60)); let hit = 0, n = 0;
@@ -666,6 +756,11 @@ function draw(fit) {
   $('ahead').innerHTML = '先 <b>' + km(r.aheadEndM) + '</b> の渋滞 ' + (r.jams.length ? r.jams.length + 'か所' : 'なし');
   const t = fetchedAt ? fetchedAt.toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' }) : '';
   $('eta').textContent = '残り ' + km(left) + ' ・ 約' + Math.max(1, Math.round(route.sec * (left / (route.m || 1)) / 60)) + '分 ・ ' + t + '時点';
+  // 遅れの目安：渋滞がないときの時間との差を、残りの距離の割合で見積もる
+  const late = route.typ ? Math.round((route.sec - route.typ) * (left / (route.m || 1)) / 60) : null;
+  $('late').textContent = late == null ? '' : late >= 1 ? '渋滞で約' + late + '分遅れ' : '遅れなし';
+  $('late').style.color = late >= 10 ? COLOR.heavy : late >= 3 ? COLOR.moderate : 'var(--dim)';
+  announce(r);
   $('jams').innerHTML = r.jams.map(j => '<li><span class="dot ' + j.worst + '"></span><span>' + km(j.from) + '先から ' + km(j.to - j.from) + '</span><span style="color:' + COLOR[j.worst] + '">' + LABEL[j.worst] + '</span></li>').join('');
 
   if (follow && !touching) {
@@ -749,6 +844,22 @@ $('alts').addEventListener('click', e => {
   route = alts[+b.dataset.alt]; keepShape = route.coords; hint = 0; showAlts(); draw(true);
 });
 $('viaclear').onclick = () => setVia(null);
+$('departbtn').onclick = compareDepart;
+$('beep').onclick = () => setAlert('beep', !beepOn);
+$('voice').onclick = () => setAlert('voice', !voiceOn);
+$('trysay').onclick = () => { beep(2); say('1キロ先、渋滞です'); };
+$('beep').classList.toggle('on', beepOn); $('voice').classList.toggle('on', voiceOn);
+$('favbtn').onclick = () => { const f = $('favs'); f.hidden = !f.hidden; $('favbtn').classList.toggle('on', !f.hidden); $('results').style.display = 'none'; if (!f.hidden) { showFavs(); $('favname').value = ''; } };
+$('favadd').onclick = () => {
+  if (!dest) { $('favlist').innerHTML = '<p style="color:var(--dim)">先に行き先を検索して決めてください。</p>'; return; }
+  const f = loadFavs(); f.push({ name: $('favname').value.trim() || dest.name, at: dest.at });
+  store.set('favs', JSON.stringify(f.slice(-20))); showFavs();
+};
+$('favlist').addEventListener('click', e => {
+  const g = e.target.closest('[data-go]'), d = e.target.closest('[data-del]'), f = loadFavs();
+  if (g) { const x = f[+g.dataset.go]; $('favs').hidden = true; $('favbtn').classList.remove('on'); pick({ name: x.name, at: x.at }); }
+  if (d) { f.splice(+d.dataset.del, 1); store.set('favs', JSON.stringify(f)); showFavs(); }
+});
 $('fx').onclick = () => setFx(!fxOn);
 const showIcon = () => document.querySelectorAll('[data-icon]').forEach(b => b.classList.toggle('on', b.dataset.icon === meIcon));
 document.querySelectorAll('[data-icon]').forEach(b => b.onclick = () => {
